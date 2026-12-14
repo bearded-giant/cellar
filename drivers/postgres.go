@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -35,7 +36,8 @@ type Postgres struct {
 	pools       map[string]*sql.DB
 	session     *sql.Conn
 	sessionUsed time.Time
-	txStatus    byte
+	// read by the UI on every render, so it must not wait on mu
+	txStatus atomic.Int32
 }
 
 const (
@@ -693,12 +695,12 @@ func (db *Postgres) sessionConn(ctx context.Context) (*sql.Conn, error) {
 // dropSessionLocked discards the pinned connection and reports whether a
 // transaction went down with it.
 func (db *Postgres) dropSessionLocked() (lostTransaction bool) {
-	lostTransaction = db.txStatus == 'T' || db.txStatus == 'E'
+	status := db.txStatus.Swap(0)
+	lostTransaction = status == 'T' || status == 'E'
 	if db.session != nil {
 		_ = db.session.Close()
 	}
 	db.session = nil
-	db.txStatus = 0
 	return lostTransaction
 }
 
@@ -726,24 +728,20 @@ func (db *Postgres) withSession(ctx context.Context, fn func(*sql.Conn) error) e
 }
 
 func (db *Postgres) recordTxStatus(conn *sql.Conn) {
-	status := byte(0)
+	status := int32(0)
 	_ = conn.Raw(func(dc any) error {
 		if c, ok := dc.(*stdlib.Conn); ok {
-			status = c.Conn().PgConn().TxStatus()
+			status = int32(c.Conn().PgConn().TxStatus())
 		}
 		return nil
 	})
-	db.mu.Lock()
-	db.txStatus = status
-	db.mu.Unlock()
+	db.txStatus.Store(status)
 }
 
 // TxStatus reports the editor session's transaction state: "" when idle,
 // "open" inside a transaction, "failed" once a statement in it has errored.
 func (db *Postgres) TxStatus() string {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	switch db.txStatus {
+	switch db.txStatus.Load() {
 	case 'T':
 		return "open"
 	case 'E':

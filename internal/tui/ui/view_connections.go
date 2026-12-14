@@ -137,10 +137,32 @@ func (m Model) getStatusBar() string {
 		ver = "dev"
 	}
 	verBadge := dimStyle.Render("cellar " + ver)
+	if tx := m.txBadge(); tx != "" {
+		verBadge = tx + " " + verBadge
+	}
 	if msg == "" {
 		return verBadge
 	}
 	return msg + dimStyle.Render("  •  ") + verBadge
+}
+
+// txState is the editor session's transaction state ("", "open", "failed")
+// for drivers that pin one.
+func (m Model) txState() string {
+	if ts, ok := m.ActiveDriver.(interface{ TxStatus() string }); ok {
+		return ts.TxStatus()
+	}
+	return ""
+}
+
+func (m Model) txBadge() string {
+	switch m.txState() {
+	case "open":
+		return badge("TXN", "214", "0")
+	case "failed":
+		return badge("TXN FAILED", "196", "255")
+	}
+	return ""
 }
 
 func (m Model) viewConnections() string {
@@ -500,6 +522,9 @@ func (m Model) viewConfirmDelete() string {
 			name = m.CurrentConn.Name
 		}
 		msg = fmt.Sprintf("Disconnect from '%s'?", name)
+		if m.txState() != "" {
+			msg += " The open transaction will be rolled back."
+		}
 	}
 
 	b.WriteString(warningStyle.Render(title))
