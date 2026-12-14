@@ -49,6 +49,8 @@ const (
 	pgSessionIdleCheck = 5 * time.Second
 	// how long the server gets to acknowledge a cancel before the connection is abandoned
 	pgCancelGrace = 5 * time.Second
+	// unfiltered tables at least this large report an estimated row count
+	pgCountEstimateThreshold = 1_000_000
 )
 
 // ErrTransactionLost is returned when the editor's connection dropped while a
@@ -316,13 +318,25 @@ func (db *Postgres) GetIndexes(database, table string) ([][]string, error) {
 }
 
 func (db *Postgres) GetRecords(ctx context.Context, database, table, where, sort string, offset, limit int) (records [][]string, totalRecords int, queryString string, err error) {
-	conn, _, _, err := db.tableConn(database, table)
+	conn, schema, name, err := db.tableConn(database, table)
 	if err != nil {
 		return nil, 0, "", err
 	}
 	formattedTableName, err := db.formatTableName(table)
 	if err != nil {
 		return nil, 0, "", err
+	}
+
+	// LIMIT/OFFSET without an order can repeat or skip rows between pages, so
+	// an unsorted browse follows the primary key when there is one
+	if sort == "" {
+		if pk, pkErr := queryStrings(conn, pgPrimaryKeyQuery, schema, name); pkErr == nil {
+			var cols []string
+			for _, row := range pk[1:] {
+				cols = append(cols, pgQuoteIdent(row[0]))
+			}
+			sort = strings.Join(cols, ", ")
+		}
 	}
 
 	queryString = "SELECT * FROM "
@@ -390,6 +404,19 @@ func (db *Postgres) GetRecords(ctx context.Context, database, table, where, sort
 		return nil, 0, queryString, err
 	}
 
+	// Replace the limit and offset with actual values in the query string
+	queryString = strings.Replace(queryString, "$1", strconv.Itoa(limit), 1)
+	queryString = strings.Replace(queryString, "$2", strconv.Itoa(offset), 1)
+
+	// an exact count scans the whole table on every page; past the threshold
+	// the planner's estimate stands in, flagged by a negative total
+	if where == "" {
+		var estimate int64
+		if err := conn.QueryRowContext(ctx, pgRowEstimateQuery, schema, name).Scan(&estimate); err == nil && estimate >= pgCountEstimateThreshold {
+			return records, -int(estimate), queryString, nil
+		}
+	}
+
 	countQuery := "SELECT COUNT(*) FROM "
 	countQuery += formattedTableName
 
@@ -402,10 +429,6 @@ func (db *Postgres) GetRecords(ctx context.Context, database, table, where, sort
 	if err := countRow.Scan(&totalRecords); err != nil {
 		return records, 0, queryString, err
 	}
-
-	// Replace the limit and offset with actual values in the query string
-	queryString = strings.Replace(queryString, "$1", strconv.Itoa(limit), 1)
-	queryString = strings.Replace(queryString, "$2", strconv.Itoa(offset), 1)
 
 	return records, totalRecords, queryString, nil
 }
@@ -557,6 +580,9 @@ func (db *Postgres) TxStatus() string {
 	}
 	return ""
 }
+
+// reltuples is -1 until the table is first analyzed, which falls through to an exact count
+const pgRowEstimateQuery = `SELECT c.reltuples::bigint FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = $2`
 
 // key columns in index order, so a composite key comes back as declared
 const pgPrimaryKeyQuery = `SELECT a.attname AS column_name FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid JOIN pg_namespace n ON n.oid = c.relnamespace CROSS JOIN LATERAL generate_series(1, i.indnkeyatts) AS k(ord) JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = i.indkey[k.ord - 1] WHERE n.nspname = $1 AND c.relname = $2 AND i.indisprimary ORDER BY k.ord`

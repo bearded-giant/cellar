@@ -481,7 +481,13 @@ func TestPostgres_GetRecords(t *testing.T) {
 		AddRow(1, "Alice").
 		AddRow(2, "Bob")
 
-	mock.ExpectQuery(fmt.Sprintf(`SELECT \* FROM "%s"."%s" LIMIT \$1 OFFSET \$2`, schemaPostgres, tableNamePostgres)).WithArgs(DefaultRowLimit, 0).WillReturnRows(rows)
+	mock.ExpectQuery(regexp.QuoteMeta(pgPrimaryKeyQuery)).WithArgs(schemaPostgres, tableNamePostgres).
+		WillReturnRows(sqlmock.NewRows([]string{"column_name"}).AddRow("id"))
+
+	mock.ExpectQuery(fmt.Sprintf(`SELECT \* FROM "%s"."%s" ORDER BY "id" LIMIT \$1 OFFSET \$2`, schemaPostgres, tableNamePostgres)).WithArgs(DefaultRowLimit, 0).WillReturnRows(rows)
+
+	mock.ExpectQuery(regexp.QuoteMeta(pgRowEstimateQuery)).WithArgs(schemaPostgres, tableNamePostgres).
+		WillReturnRows(sqlmock.NewRows([]string{"reltuples"}).AddRow(2))
 
 	mock.ExpectQuery(fmt.Sprintf(`SELECT COUNT\(\*\) FROM "%s"."%s"`, schemaPostgres, tableNamePostgres)).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
 
@@ -770,5 +776,59 @@ func TestPostgres_ConnectTimesOut(t *testing.T) {
 	}
 	if pg.Connection != nil {
 		t.Error("a failed connect must not leave a pool behind")
+	}
+}
+
+func TestPostgres_GetRecords_LargeTableUsesEstimate(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("Error creating mock: %v", err)
+	}
+	defer db.Close()
+
+	pg := &Postgres{Connection: db, CurrentDatabase: DBNamePostgres}
+
+	// an explicit sort skips the primary-key lookup
+	mock.ExpectQuery(fmt.Sprintf(`SELECT \* FROM "%s"."%s" ORDER BY "name" DESC LIMIT \$1 OFFSET \$2`, schemaPostgres, tableNamePostgres)).
+		WithArgs(DefaultRowLimit, 0).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+	mock.ExpectQuery(regexp.QuoteMeta(pgRowEstimateQuery)).WithArgs(schemaPostgres, tableNamePostgres).
+		WillReturnRows(sqlmock.NewRows([]string{"reltuples"}).AddRow(int64(pgCountEstimateThreshold) * 5))
+
+	_, total, _, err := pg.GetRecords(context.Background(), DBNamePostgres, schemaAndTablePostgres, "", `"name" DESC`, 0, DefaultRowLimit)
+	if err != nil {
+		t.Fatalf("GetRecords failed: %v", err)
+	}
+	if total != -5*pgCountEstimateThreshold {
+		t.Errorf("total = %d, want the negated estimate", total)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("a large table must not run COUNT(*): %s", err)
+	}
+}
+
+func TestPostgres_GetRecords_FilterCountsExactly(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("Error creating mock: %v", err)
+	}
+	defer db.Close()
+
+	pg := &Postgres{Connection: db, CurrentDatabase: DBNamePostgres}
+
+	mock.ExpectQuery(regexp.QuoteMeta(pgPrimaryKeyQuery)).WithArgs(schemaPostgres, tableNamePostgres).
+		WillReturnRows(sqlmock.NewRows([]string{"column_name"}))
+	mock.ExpectQuery(fmt.Sprintf(`SELECT \* FROM "%s"."%s" WHERE id > 5 LIMIT \$1 OFFSET \$2`, schemaPostgres, tableNamePostgres)).
+		WithArgs(DefaultRowLimit, 0).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(6))
+	mock.ExpectQuery(fmt.Sprintf(`SELECT COUNT\(\*\) FROM "%s"."%s" WHERE id > 5`, schemaPostgres, tableNamePostgres)).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+
+	_, total, _, err := pg.GetRecords(context.Background(), DBNamePostgres, schemaAndTablePostgres, "WHERE id > 5", "", 0, DefaultRowLimit)
+	if err != nil || total != 1 {
+		t.Fatalf("total = %d err = %v, want an exact 1", total, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("Unfulfilled expectations: %s", err)
 	}
 }

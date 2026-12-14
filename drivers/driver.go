@@ -20,6 +20,8 @@ type Driver interface {
 	GetIndexes(database, table string) ([][]string, error)
 	// the long-running paths take a context so an in-flight query can be
 	// cancelled; metadata getters stay ctx-less (fast)
+	// GetRecords returns one page plus the table's row total. A negative total
+	// is an estimate (its absolute value), given when counting would be slow.
 	GetRecords(ctx context.Context, database, table, where, sort string, offset, limit int) ([][]string, int, string, error)
 	ExecuteDMLStatement(ctx context.Context, query string) (string, error)
 	// ExecuteQuery fetches at most limit+1 data rows when limit > 0 (the extra

@@ -73,10 +73,12 @@ type RecordsLoadedMsg struct {
 	DB    string
 	Table string
 	// Rows[0] is the column header row; Rows[1:] are data rows.
-	Rows   [][]string
-	Total  int
-	Offset int
-	Err    error
+	Rows  [][]string
+	Total int
+	// TotalApprox marks Total as the server's estimate, not an exact count.
+	TotalApprox bool
+	Offset      int
+	Err         error
 }
 
 type ExportDoneMsg struct {

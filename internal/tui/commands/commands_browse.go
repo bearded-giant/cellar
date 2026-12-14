@@ -266,7 +266,11 @@ func (c *Commands) LoadRecords(driver drivers.Driver, db, table, where, sort str
 		ctx, done := StartQueryContext()
 		defer done()
 		rows, total, _, err := driver.GetRecords(ctx, db, table, where, sort, offset, limit)
-		return types.RecordsLoadedMsg{DB: db, Table: table, Rows: rows, Total: total, Offset: offset, Err: err}
+		approx := total < 0
+		if approx {
+			total = -total
+		}
+		return types.RecordsLoadedMsg{DB: db, Table: table, Rows: rows, Total: total, TotalApprox: approx, Offset: offset, Err: err}
 	}
 }
 

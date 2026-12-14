@@ -43,13 +43,15 @@ type browseState struct {
 	Label   string // display name of the loaded table
 	IsView  bool   // loaded object is a view: no PK/FK meta, no DML generation
 
-	Columns   []string
-	Rows      [][]string // data rows only (header stripped off)
-	Total     int
-	Offset    int
-	Limit     int
-	RowCursor int
-	ColCursor int
+	Columns []string
+	Rows    [][]string // data rows only (header stripped off)
+	Total   int
+	// TotalApprox: Total is an estimate, so paging trusts a full page over it.
+	TotalApprox bool
+	Offset      int
+	Limit       int
+	RowCursor   int
+	ColCursor   int
 
 	GridErr     string
 	GridLoading bool
@@ -352,6 +354,7 @@ func (m Model) handleRecordsLoadedMsg(msg types.RecordsLoadedMsg) (tea.Model, te
 		m.Browse.Rows = nil
 	}
 	m.Browse.Total = msg.Total
+	m.Browse.TotalApprox = msg.TotalApprox
 	m.Browse.RowCursor = 0
 	m.refreshJSONView()
 	return m, nil

@@ -304,3 +304,23 @@ func TestPostgresIntegration_Metadata(t *testing.T) {
 		}
 	})
 }
+
+func TestPostgresIntegration_UnsortedBrowseFollowsPrimaryKey(t *testing.T) {
+	pg := pgIntegration(t)
+	pgFixtureSchema(t, pg)
+	// inserted out of key order, then updated so heap order differs from key order
+	mustExec(t, pg, "INSERT INTO cellar_it.cpk (a, b, c) VALUES (3, 1, 'x'), (1, 1, 'y'), (2, 1, 'z')")
+	mustExec(t, pg, "UPDATE cellar_it.cpk SET c = 'yy' WHERE a = 1")
+
+	var got []string
+	for offset := 0; offset < 3; offset++ {
+		rows, total, _, err := pg.GetRecords(context.Background(), pg.CurrentDatabase, "cellar_it.cpk", "", "", offset, 1)
+		if err != nil || total != 3 || len(rows) != 2 {
+			t.Fatalf("page %d: rows = %v total = %d err = %v", offset, rows, total, err)
+		}
+		got = append(got, rows[1][0])
+	}
+	if strings.Join(got, ",") != "1,2,3" {
+		t.Errorf("single-row pages returned a = %v, want 1,2,3 with no repeats", got)
+	}
+}

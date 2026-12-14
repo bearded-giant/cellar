@@ -270,3 +270,19 @@ func TestRunQuery_ReadOnlyAllowsSelect(t *testing.T) {
 		t.Error("SELECT should reach ExecuteQuery even in read-only")
 	}
 }
+
+func TestLoadRecords_NegativeTotalIsAnEstimate(t *testing.T) {
+	stub := &stubDriver{records: [][]string{{"id"}, {"1"}}, recordsTotal: -5_000_000}
+	c := &Commands{}
+
+	msg := c.LoadRecords(stub, "db", "public.big", "", "", 0, 100)().(types.RecordsLoadedMsg)
+	if msg.Total != 5_000_000 || !msg.TotalApprox {
+		t.Errorf("Total = %d approx = %v, want 5000000 flagged as an estimate", msg.Total, msg.TotalApprox)
+	}
+
+	stub.recordsTotal = 42
+	msg = c.LoadRecords(stub, "db", "public.small", "", "", 0, 100)().(types.RecordsLoadedMsg)
+	if msg.Total != 42 || msg.TotalApprox {
+		t.Errorf("Total = %d approx = %v, want an exact 42", msg.Total, msg.TotalApprox)
+	}
+}

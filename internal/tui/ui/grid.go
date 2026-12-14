@@ -257,7 +257,7 @@ func (m Model) pageRecords(dir int) (tea.Model, tea.Cmd) {
 		}
 		return m.pageQueryResult(dir), nil
 	}
-	if dir > 0 && m.Browse.Offset+m.Browse.Limit < m.Browse.Total {
+	if dir > 0 && m.hasNextPage() {
 		m.Browse.Offset += m.Browse.Limit
 	} else if dir < 0 && m.Browse.Offset > 0 {
 		m.Browse.Offset = max(m.Browse.Offset-m.Browse.Limit, 0)
@@ -265,6 +265,15 @@ func (m Model) pageRecords(dir int) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	return m.reloadRecords()
+}
+
+// hasNextPage trusts a full page over an estimated total, so an estimate that
+// runs low never strands the rows past it.
+func (m Model) hasNextPage() bool {
+	if m.Browse.TotalApprox {
+		return len(m.Browse.Rows) >= m.Browse.Limit
+	}
+	return m.Browse.Offset+m.Browse.Limit < m.Browse.Total
 }
 
 func (m Model) pageQueryResult(dir int) tea.Model {
@@ -375,8 +384,12 @@ func (m Model) renderGridLines(width, height int, showTitle bool) []string {
 	if len(m.Browse.Rows) == 0 {
 		from = 0
 	}
-	status := fmt.Sprintf("rows %d-%d of %d   cols %d-%d/%d",
-		from, to, m.Browse.Total, cs+1, ce, len(m.Browse.Columns))
+	approx := ""
+	if m.Browse.TotalApprox {
+		approx = "~"
+	}
+	status := fmt.Sprintf("rows %d-%d of %s%d   cols %d-%d/%d",
+		from, to, approx, m.Browse.Total, cs+1, ce, len(m.Browse.Columns))
 	add(status, dim)
 	return lines
 }
