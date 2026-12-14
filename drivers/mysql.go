@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -31,19 +32,39 @@ func (db *MySQL) TestConnection(urlstr string) (err error) {
 	return db.Connect(urlstr)
 }
 
+// mysqlDialTimeout bounds the TCP dial when the URL sets no timeout of its
+// own; the driver's default is to wait on the OS, which can be minutes.
+const mysqlDialTimeout = "10s"
+
+// withDefaultParam adds key=value to a connection URL unless it already sets key.
+func withDefaultParam(urlstr, key, value string) string {
+	u, err := url.Parse(urlstr)
+	if err != nil || u.Scheme == "" {
+		return urlstr
+	}
+	q := u.Query()
+	if q.Has(key) {
+		return urlstr
+	}
+	q.Set(key, value)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
 func (db *MySQL) Connect(urlstr string) (err error) {
 	db.SetProvider(DriverMySQL)
 
-	db.Connection, err = dburl.Open(urlstr)
+	conn, err := dburl.Open(withDefaultParam(urlstr, "timeout", mysqlDialTimeout))
 	if err != nil {
 		return err
 	}
 
-	err = db.Connection.Ping()
-	if err != nil {
+	if err := conn.Ping(); err != nil {
+		_ = conn.Close()
 		return err
 	}
 
+	db.Connection = conn
 	return nil
 }
 
