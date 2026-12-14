@@ -1,14 +1,17 @@
 package saved
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/bearded-giant/cellar/helpers"
 	"github.com/bearded-giant/cellar/helpers/logger"
 	"github.com/bearded-giant/cellar/models"
 )
@@ -109,8 +112,13 @@ func ReadSavedQueries(connectionIdentifier string) ([]models.SavedQuery, error) 
 	return savedQueries.Queries, nil
 }
 
+// writeMu serializes the read-modify-write cycles below.
+var writeMu sync.Mutex
+
 // SaveQuery saves a new query to the TOML file for a specific connection.
 func SaveQuery(connectionIdentifier, name, query string) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	savedQueries, err := ReadSavedQueries(connectionIdentifier)
 	if err != nil {
 		return err
@@ -131,6 +139,8 @@ func SaveQuery(connectionIdentifier, name, query string) error {
 // UpdateSavedQuery overwrites an existing saved query's SQL by name (appending
 // it if the name is not found), so re-saving an open query updates it in place.
 func UpdateSavedQuery(connectionIdentifier, name, query string) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	savedQueries, err := ReadSavedQueries(connectionIdentifier)
 	if err != nil {
 		return err
@@ -147,6 +157,8 @@ func UpdateSavedQuery(connectionIdentifier, name, query string) error {
 
 // DeleteSavedQuery deletes a saved query from the TOML file for a specific connection.
 func DeleteSavedQuery(connectionIdentifier, name string) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	savedQueries, err := ReadSavedQueries(connectionIdentifier)
 	if err != nil {
 		return err
@@ -172,14 +184,14 @@ func writeSavedQueries(connectionIdentifier string, queries []models.SavedQuery)
 		return err
 	}
 
-	file, err := os.Create(filePath)
-	if err != nil {
-		return fmt.Errorf("failed to create saved queries file %s: %w", filePath, err)
-	}
-	defer file.Close()
-
-	encoder := toml.NewEncoder(file)
-	return encoder.Encode(struct {
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(struct {
 		Queries []models.SavedQuery `toml:"queries"`
-	}{Queries: queries})
+	}{Queries: queries}); err != nil {
+		return err
+	}
+	if err := helpers.WriteFileAtomic(filePath, buf.Bytes(), 0o600); err != nil {
+		return fmt.Errorf("failed to write saved queries file %s: %w", filePath, err)
+	}
+	return nil
 }

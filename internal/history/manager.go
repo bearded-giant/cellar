@@ -8,8 +8,10 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/bearded-giant/cellar/helpers"
 	"github.com/bearded-giant/cellar/helpers/logger"
 	"github.com/bearded-giant/cellar/models"
 )
@@ -23,6 +25,9 @@ const (
 // MaxPerConnection caps stored history entries per connection. Set from config
 // at startup; defaults to 50 when unset.
 var MaxPerConnection = 50
+
+// writeMu serializes the read-modify-write cycles below.
+var writeMu sync.Mutex
 
 // GetAppConfigDir returns the application's configuration directory. Resolves
 // the config root the same way app.GetConfigPath does (XDG_CONFIG_HOME, else
@@ -129,6 +134,8 @@ func ReadHistory(filePath string, _ int) ([]models.QueryHistoryItem, error) {
 // AddQueryToHistory adds a query to the history for the given connection.
 // It ensures the history does not exceed the configured limit and avoids immediate duplicates.
 func AddQueryToHistory(connectionIdentifier string, queryText string) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	if strings.TrimSpace(queryText) == "" {
 		logger.Info("Attempted to add empty query to history, skipping.", map[string]any{"connection": connectionIdentifier})
 		return nil // Don't add empty or whitespace-only queries
@@ -183,7 +190,7 @@ func AddQueryToHistory(connectionIdentifier string, queryText string) error {
 		return fmt.Errorf("failed to ensure history directory exists %s for %s: %w", historyDir, connectionIdentifier, err)
 	}
 
-	err = os.WriteFile(historyFilePath, data, 0600) // 0600: rw for user only
+	err = helpers.WriteFileAtomic(historyFilePath, data, 0o600) // 0600: rw for user only
 	if err != nil {
 		return fmt.Errorf("failed to write history file %s for %s: %w", historyFilePath, connectionIdentifier, err)
 	}
@@ -196,6 +203,8 @@ func AddQueryToHistory(connectionIdentifier string, queryText string) error {
 // connection's history, rewrites the file, and returns the remaining items
 // (newest first).
 func DeleteQueryFromHistory(connectionIdentifier, queryText string, ts time.Time) ([]models.QueryHistoryItem, error) {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	historyFilePath, err := GetHistoryFilePath(connectionIdentifier)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get history file path for delete: %w", err)
@@ -218,7 +227,7 @@ func DeleteQueryFromHistory(connectionIdentifier, queryText string, ts time.Time
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal history for %s: %w", connectionIdentifier, err)
 	}
-	if err := os.WriteFile(historyFilePath, data, 0600); err != nil {
+	if err := helpers.WriteFileAtomic(historyFilePath, data, 0o600); err != nil {
 		return nil, fmt.Errorf("failed to write history file %s: %w", historyFilePath, err)
 	}
 	return kept, nil

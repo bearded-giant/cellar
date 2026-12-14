@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/bearded-giant/cellar/helpers"
 )
 
 const (
@@ -136,7 +138,7 @@ func Save(connectionIdentifier string, st State) error {
 	if err != nil {
 		return fmt.Errorf("failed to marshal state for %s: %w", connectionIdentifier, err)
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	if err := helpers.WriteFileAtomic(path, data, 0o600); err != nil {
 		return fmt.Errorf("failed to write state file %s: %w", path, err)
 	}
 	return nil
