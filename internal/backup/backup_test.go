@@ -18,8 +18,8 @@ func seedConfig(t *testing.T, root string) string {
 		t.Fatal(err)
 	}
 	files := map[string]string{
-		"config.toml":                 "[[database]]\nname = \"prod\"\n",
-		"saved_queries/prod.toml":     "[[query]]\nname = \"users\"\nsql = \"select 1\"\n",
+		"config.toml":                       "[[database]]\nname = \"prod\"\n",
+		"saved_queries/prod.toml":           "[[query]]\nname = \"users\"\nsql = \"select 1\"\n",
 		filepath.Join("state", "prod.json"): `{"tabs":[{"sql":"select 1"}]}`,
 	}
 	for rel, body := range files {
@@ -139,5 +139,68 @@ func TestExportNothingToBackUp(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	if _, err := Export("", ""); err == nil {
 		t.Error("export with no config dir must error")
+	}
+}
+
+func writeArchive(t *testing.T, entries map[string]int64) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "in.tar.gz")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	for name, mode := range entries {
+		body := []byte("x")
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tw.Close()
+	gz.Close()
+	f.Close()
+	return path
+}
+
+func TestImportFailureLeavesLiveConfig(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	dir := seedConfig(t, root)
+
+	aside, err := Import(writeArchive(t, map[string]int64{"config.toml": 0o600, "../evil.txt": 0o600}))
+	if err == nil {
+		t.Fatal("hostile archive must fail")
+	}
+	if aside != "" {
+		t.Errorf("failed import must not move the live config, aside = %q", aside)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "config.toml"))
+	if err != nil || !strings.Contains(string(b), "prod") {
+		t.Errorf("live config must survive a failed import, got %q err %v", b, err)
+	}
+	left, _ := filepath.Glob(filepath.Join(root, "cellar.*"))
+	if len(left) != 0 {
+		t.Errorf("failed import left scratch dirs: %v", left)
+	}
+}
+
+func TestImportAcceptsDottedNamesAndForcesMode(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	dir := seedConfig(t, root)
+
+	if _, err := Import(writeArchive(t, map[string]int64{"state/prod..db.json": 0o644})); err != nil {
+		t.Fatalf("a name containing '..' that stays inside the dir must import: %v", err)
+	}
+	info, err := os.Stat(filepath.Join(dir, "state", "prod..db.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("restored file mode = %o, want 600", info.Mode().Perm())
 	}
 }

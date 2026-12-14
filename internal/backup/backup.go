@@ -113,52 +113,71 @@ func Import(archive string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("not a cellar backup (gzip): %w", err)
 	}
-	tr := tar.NewReader(gz)
+	stamp := time.Now().Format("20060102-150405")
+	staging := dir + ".import-" + stamp
+	if err := os.MkdirAll(staging, 0o700); err != nil {
+		return "", err
+	}
+	// the live config is only touched once the whole archive has extracted
+	if err := extract(tar.NewReader(gz), staging); err != nil {
+		_ = os.RemoveAll(staging)
+		return "", err
+	}
 
 	aside := ""
 	if _, err := os.Stat(dir); err == nil {
-		aside = dir + ".pre-import-" + time.Now().Format("20060102-150405")
+		aside = dir + ".pre-import-" + stamp
 		if err := os.Rename(dir, aside); err != nil {
+			_ = os.RemoveAll(staging)
 			return "", fmt.Errorf("set aside current config: %w", err)
 		}
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return aside, err
+	if err := os.Rename(staging, dir); err != nil {
+		if aside != "" {
+			_ = os.Rename(aside, dir)
+		}
+		_ = os.RemoveAll(staging)
+		return "", fmt.Errorf("install restored config: %w", err)
 	}
+	return aside, nil
+}
 
+func extract(tr *tar.Reader, dir string) error {
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
-			break
+			return nil
 		}
 		if err != nil {
-			return aside, err
+			return err
 		}
 		if hdr.Typeflag != tar.TypeReg {
 			continue
 		}
 		name := filepath.FromSlash(hdr.Name)
-		if strings.Contains(name, "..") || filepath.IsAbs(name) {
-			return aside, fmt.Errorf("refusing suspicious archive path %q", hdr.Name)
+		if !filepath.IsLocal(name) {
+			return fmt.Errorf("refusing suspicious archive path %q", hdr.Name)
 		}
 		dst := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-			return aside, err
+			return err
 		}
-		w, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, os.FileMode(hdr.Mode).Perm())
+		// fixed mode: these files hold credentials, the archive does not get a say
+		w, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 		if err != nil {
-			return aside, err
+			return err
 		}
 		n, err := io.CopyN(w, tr, maxFileSize+1)
-		w.Close()
+		if cerr := w.Close(); cerr != nil && (err == nil || err == io.EOF) {
+			err = cerr
+		}
 		if err != nil && err != io.EOF {
-			return aside, err
+			return err
 		}
 		if n > maxFileSize {
-			return aside, fmt.Errorf("entry %q exceeds %d bytes", hdr.Name, maxFileSize)
+			return fmt.Errorf("entry %q exceeds %d bytes", hdr.Name, maxFileSize)
 		}
 	}
-	return aside, nil
 }
 
 // ExpandHome resolves a leading ~ or ~/ against the user's home directory.
