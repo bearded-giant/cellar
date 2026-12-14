@@ -7,9 +7,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
-	_ "github.com/lib/pq"
 )
 
 const (
@@ -750,5 +750,79 @@ func TestPostgres_formatTableName(t *testing.T) {
 
 	if tableName != expected {
 		t.Fatalf("formatTableName failed: got %s, expected %s", tableName, expected)
+	}
+}
+
+func TestNewPostgresConfig_Defaults(t *testing.T) {
+	cfg, err := newPostgresConfig("pg://u:p@db.example.com/app")
+	if err != nil {
+		t.Fatalf("the pg:// alias must still parse: %v", err)
+	}
+	if cfg.Host != "db.example.com" || cfg.Database != "app" {
+		t.Errorf("host/db = %q/%q", cfg.Host, cfg.Database)
+	}
+	if cfg.ConnectTimeout != pgConnectTimeout {
+		t.Errorf("ConnectTimeout = %v, want the %v default", cfg.ConnectTimeout, pgConnectTimeout)
+	}
+	if got := cfg.RuntimeParams["application_name"]; got != "cellar" {
+		t.Errorf("application_name = %q, want cellar", got)
+	}
+
+	cfg, err = newPostgresConfig("postgres://u:p@h/app?connect_timeout=3&application_name=mine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ConnectTimeout != 3*time.Second || cfg.RuntimeParams["application_name"] != "mine" {
+		t.Errorf("URL params must win over defaults, got %v / %q", cfg.ConnectTimeout, cfg.RuntimeParams["application_name"])
+	}
+}
+
+func TestNewPostgresConfig_ChannelBinding(t *testing.T) {
+	if _, err := newPostgresConfig("postgresql://u:p@ep-x.aws.neon.tech/neondb?sslmode=require&channel_binding=require"); err != nil {
+		t.Fatalf("a Neon-style URL must parse as given: %v", err)
+	}
+}
+
+func TestPostgres_ConfigForKeepsTLSAndParams(t *testing.T) {
+	cfg, err := newPostgresConfig("postgres://u:p@db.example.com:6543/app?sslmode=verify-full&options=endpoint%3Dep-x&search_path=audit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg := &Postgres{cfg: cfg, CurrentDatabase: "app"}
+
+	other := pg.configFor("other")
+	if other.Database != "other" {
+		t.Errorf("Database = %q, want other", other.Database)
+	}
+	if other.TLSConfig == nil || other.TLSConfig.ServerName != "db.example.com" || other.TLSConfig.InsecureSkipVerify {
+		t.Errorf("TLS settings must carry over to other databases, got %+v", other.TLSConfig)
+	}
+	if other.Port != 6543 || other.Password != "p" {
+		t.Errorf("port/password = %d/%q", other.Port, other.Password)
+	}
+	if other.RuntimeParams["options"] != "endpoint=ep-x" || other.RuntimeParams["search_path"] != "audit" {
+		t.Errorf("URL params must carry over, got %v", other.RuntimeParams)
+	}
+	if cfg.Database != "app" {
+		t.Errorf("configFor must not mutate the connect config, Database = %q", cfg.Database)
+	}
+}
+
+func TestPostgres_ConnectTimesOut(t *testing.T) {
+	pg := &Postgres{}
+	done := make(chan error, 1)
+	// 192.0.2.0/24 is reserved for documentation and never routes
+	go func() { done <- pg.Connect("postgres://u:p@192.0.2.1:5432/db?sslmode=disable&connect_timeout=1") }()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("connecting to an unroutable host must fail")
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("Connect ignored connect_timeout and kept blocking")
+	}
+	if pg.Connection != nil {
+		t.Error("a failed connect must not leave a pool behind")
 	}
 }

@@ -3,72 +3,147 @@ package drivers
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
-	// import postgresql driver
-	_ "github.com/lib/pq"
-	"github.com/xo/dburl"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/bearded-giant/cellar/helpers/logger"
 	"github.com/bearded-giant/cellar/models"
 )
 
 type Postgres struct {
-	Connection       *sql.DB
-	Provider         string
-	CurrentDatabase  string
-	PreviousDatabase string
-	Urlstr           string
+	Connection      *sql.DB
+	Provider        string
+	CurrentDatabase string
+	Urlstr          string
+
+	// cfg is the parsed config every pool derives from, so TLS settings and URL
+	// params reach the other databases too. nil when Connection was injected.
+	cfg *pgx.ConnConfig
+
+	mu          sync.Mutex
+	pools       map[string]*sql.DB
+	session     *sql.Conn
+	sessionUsed time.Time
+	txStatus    byte
 }
 
 const (
-	defaultPort = "5432"
+	pgConnectTimeout = 10 * time.Second
+	pgMaxConns       = 5
+	pgMaxIdleTime    = 5 * time.Minute
+	// a session idle this long is pinged before reuse: servers, NATs and
+	// scale-to-zero hosts drop idle connections without telling the client
+	pgSessionIdleCheck = 5 * time.Second
+	// how long the server gets to acknowledge a cancel before the connection is abandoned
+	pgCancelGrace = 5 * time.Second
 )
+
+// ErrTransactionLost is returned when the editor's connection dropped while a
+// transaction was open: the server rolled it back, so the statement is not run.
+var ErrTransactionLost = errors.New("connection lost: the open transaction was rolled back, statement not run")
 
 func (db *Postgres) TestConnection(urlstr string) error {
 	return db.Connect(urlstr)
 }
 
+// newPostgresConfig parses a connection URL and applies cellar's defaults.
+func newPostgresConfig(urlstr string) (*pgx.ConnConfig, error) {
+	// pgx only knows postgres:// and postgresql://; keep the pg:// and pgsql:// aliases working
+	if u, err := url.Parse(urlstr); err == nil && (u.Scheme == "pg" || u.Scheme == "pgsql") {
+		u.Scheme = "postgres"
+		urlstr = u.String()
+	}
+	cfg, err := pgx.ParseConfig(urlstr)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.ConnectTimeout == 0 {
+		cfg.ConnectTimeout = pgConnectTimeout
+	}
+	if _, ok := cfg.RuntimeParams["application_name"]; !ok {
+		cfg.RuntimeParams["application_name"] = "cellar"
+	}
+	// no server-side prepared statements: they break under transaction poolers
+	// and go stale when the schema changes mid-session
+	cfg.DefaultQueryExecMode = pgx.QueryExecModeExec
+	// a cancelled context cancels the query on the server and keeps the
+	// connection, so esc does not cost the editor its session
+	cfg.BuildContextWatcherHandler = func(pc *pgconn.PgConn) ctxwatch.Handler {
+		return &pgconn.CancelRequestContextWatcherHandler{Conn: pc, DeadlineDelay: pgCancelGrace}
+	}
+	return cfg, nil
+}
+
 func (db *Postgres) Connect(urlstr string) error {
 	db.SetProvider(DriverPostgres)
 
-	connection, err := dburl.Open(urlstr)
+	cfg, err := newPostgresConfig(urlstr)
 	if err != nil {
 		return err
 	}
+	pool := db.open(cfg)
 
-	db.Connection = connection
-
-	err = db.Connection.Ping()
-	if err != nil {
-		return err
-	}
-
-	db.Urlstr = urlstr
-
-	// Get the current database.
-	rows := db.Connection.QueryRow("SELECT current_database();")
+	// sslmode=prefer may try twice (TLS, then plain), each bounded by ConnectTimeout
+	ctx, cancel := context.WithTimeout(context.Background(), 2*cfg.ConnectTimeout)
+	defer cancel()
 
 	database := ""
-	err = rows.Scan(&database)
-	if err != nil {
+	if err := pool.QueryRowContext(ctx, "SELECT current_database()").Scan(&database); err != nil {
+		_ = pool.Close()
 		return err
 	}
 
+	db.cfg = cfg
+	db.Connection = pool
+	db.Urlstr = urlstr
 	db.CurrentDatabase = database
-	db.PreviousDatabase = database
 
 	return nil
 }
 
+// configFor is the connect-time config pointed at another database: TLS
+// settings, runtime params and timeouts carry over unchanged.
+func (db *Postgres) configFor(database string) *pgx.ConnConfig {
+	cfg := db.cfg.Copy()
+	cfg.Database = database
+	return cfg
+}
+
+func (db *Postgres) open(cfg *pgx.ConnConfig) *sql.DB {
+	pool := stdlib.OpenDB(*cfg)
+	pool.SetMaxOpenConns(pgMaxConns)
+	pool.SetConnMaxIdleTime(pgMaxIdleTime)
+	return pool
+}
+
 func (db *Postgres) Close() error {
-	if db.Connection == nil {
-		return nil
+	db.mu.Lock()
+	defer db.mu.Unlock()
+
+	var errs []error
+	if db.session != nil {
+		errs = append(errs, db.session.Close())
+		db.session = nil
 	}
-	return db.Connection.Close()
+	for name, pool := range db.pools {
+		errs = append(errs, pool.Close())
+		delete(db.pools, name)
+	}
+	if db.Connection != nil {
+		errs = append(errs, db.Connection.Close())
+	}
+	return errors.Join(errs...)
 }
 
 func (db *Postgres) GetDatabases() ([]string, error) {
@@ -99,12 +174,9 @@ func (db *Postgres) GetTables(database string) (map[string][]string, error) {
 		return nil, errors.New("database name is required")
 	}
 
-	conn, needsClose, err := db.connectionFor(database)
+	conn, err := db.connectionFor(database)
 	if err != nil {
 		return nil, err
-	}
-	if needsClose {
-		defer conn.Close()
 	}
 
 	query := "SELECT table_name, table_schema FROM information_schema.tables WHERE table_catalog = $1 AND table_type = 'BASE TABLE'"
@@ -147,12 +219,9 @@ func (db *Postgres) GetTableColumns(database, table string) ([][]string, error) 
 		return nil, errors.New("table must be in the format schema.table")
 	}
 
-	conn, needsClose, err := db.connectionFor(database)
+	conn, err := db.connectionFor(database)
 	if err != nil {
 		return nil, err
-	}
-	if needsClose {
-		defer conn.Close()
 	}
 
 	tableSchema := splitTableString[0]
@@ -211,12 +280,9 @@ func (db *Postgres) GetConstraints(database, table string) ([][]string, error) {
 		return nil, errors.New("table must be in the format schema.table")
 	}
 
-	conn, needsClose, err := db.connectionFor(database)
+	conn, err := db.connectionFor(database)
 	if err != nil {
 		return nil, err
-	}
-	if needsClose {
-		defer conn.Close()
 	}
 
 	tableSchema := splitTableString[0]
@@ -286,12 +352,9 @@ func (db *Postgres) GetForeignKeys(database, table string) ([][]string, error) {
 		return nil, errors.New("table must be in the format schema.table")
 	}
 
-	conn, needsClose, err := db.connectionFor(database)
+	conn, err := db.connectionFor(database)
 	if err != nil {
 		return nil, err
-	}
-	if needsClose {
-		defer conn.Close()
 	}
 
 	tableSchema := splitTableString[0]
@@ -365,12 +428,9 @@ func (db *Postgres) GetIndexes(database, table string) ([][]string, error) {
 		return nil, errors.New("table must be in the format schema.table")
 	}
 
-	conn, needsClose, err := db.connectionFor(database)
+	conn, err := db.connectionFor(database)
 	if err != nil {
 		return nil, err
-	}
-	if needsClose {
-		defer conn.Close()
 	}
 
 	tableSchema := splitTableString[0]
@@ -450,12 +510,9 @@ func (db *Postgres) GetRecords(ctx context.Context, database, table, where, sort
 		return nil, 0, "", err
 	}
 
-	conn, needsClose, err := db.connectionFor(database)
+	conn, err := db.connectionFor(database)
 	if err != nil {
 		return nil, 0, "", err
-	}
-	if needsClose {
-		defer conn.Close()
 	}
 
 	queryString = "SELECT * FROM "
@@ -544,59 +601,155 @@ func (db *Postgres) GetRecords(ctx context.Context, database, table, where, sort
 }
 
 func (db *Postgres) ExecuteDMLStatement(ctx context.Context, query string) (result string, err error) {
-	res, err := db.Connection.ExecContext(ctx, query)
-	if err != nil {
-		return result, err
-	}
-	rowsAffected, err := res.RowsAffected()
-	if err != nil {
-		return result, err
-	}
-	return fmt.Sprintf("%d rows affected", rowsAffected), nil
+	err = db.withSession(ctx, func(conn *sql.Conn) error {
+		res, err := conn.ExecContext(ctx, query, pgx.QueryExecModeSimpleProtocol)
+		if err != nil {
+			return err
+		}
+		rowsAffected, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		result = fmt.Sprintf("%d rows affected", rowsAffected)
+		return nil
+	})
+	return result, err
 }
 
-func (db *Postgres) ExecuteQuery(ctx context.Context, query string, limit int) ([][]string, int, error) {
-	rows, err := db.Connection.QueryContext(ctx, query)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-
-	columns, err := rows.Columns()
-	if err != nil {
-		return nil, 0, err
-	}
-
-	records := make([][]string, 0)
-	for rows.Next() {
-		rowValues := make([]any, len(columns))
-		for i := range columns {
-			rowValues[i] = new(sql.RawBytes)
-		}
-
-		err = rows.Scan(rowValues...)
+func (db *Postgres) ExecuteQuery(ctx context.Context, query string, limit int) (results [][]string, total int, err error) {
+	err = db.withSession(ctx, func(conn *sql.Conn) error {
+		rows, err := conn.QueryContext(ctx, query, pgx.QueryExecModeSimpleProtocol)
 		if err != nil {
-			return nil, 0, err
+			return err
+		}
+		defer rows.Close()
+
+		columns, err := rows.Columns()
+		if err != nil {
+			return err
 		}
 
-		var row []string
-		for _, col := range rowValues {
-			row = append(row, string(*col.(*sql.RawBytes)))
+		records := make([][]string, 0)
+		for rows.Next() {
+			rowValues := make([]any, len(columns))
+			for i := range columns {
+				rowValues[i] = new(sql.RawBytes)
+			}
+
+			if err := rows.Scan(rowValues...); err != nil {
+				return err
+			}
+
+			var row []string
+			for _, col := range rowValues {
+				row = append(row, string(*col.(*sql.RawBytes)))
+			}
+
+			records = append(records, row)
+			if limit > 0 && len(records) > limit {
+				break
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
 		}
 
-		records = append(records, row)
-		if limit > 0 && len(records) > limit {
-			break
-		}
-	}
-	if err := rows.Err(); err != nil {
+		// Prepend the columns to the records.
+		results = append([][]string{columns}, records...)
+		total = len(records)
+		return nil
+	})
+	if err != nil {
 		return nil, 0, err
 	}
+	return results, total, nil
+}
 
-	// Prepend the columns to the records.
-	results := append([][]string{columns}, records...)
+// sessionConn returns the connection pinned to the SQL editor. BEGIN, SET and
+// temp tables hold across runs there, and a failed transaction cannot poison
+// the pooled metadata queries.
+func (db *Postgres) sessionConn(ctx context.Context) (*sql.Conn, error) {
+	db.mu.Lock()
+	defer db.mu.Unlock()
 
-	return results, len(records), nil
+	if db.session != nil && time.Since(db.sessionUsed) > pgSessionIdleCheck {
+		if err := db.session.PingContext(ctx); err != nil {
+			if db.dropSessionLocked() {
+				return nil, ErrTransactionLost
+			}
+		}
+	}
+	if db.session == nil {
+		conn, err := db.Connection.Conn(ctx)
+		if err != nil {
+			return nil, err
+		}
+		db.session = conn
+	}
+	db.sessionUsed = time.Now()
+	return db.session, nil
+}
+
+// dropSessionLocked discards the pinned connection and reports whether a
+// transaction went down with it.
+func (db *Postgres) dropSessionLocked() (lostTransaction bool) {
+	lostTransaction = db.txStatus == 'T' || db.txStatus == 'E'
+	if db.session != nil {
+		_ = db.session.Close()
+	}
+	db.session = nil
+	db.txStatus = 0
+	return lostTransaction
+}
+
+// withSession runs fn on the editor connection, reopening it once when the
+// driver reports it dead before the statement was sent (safe to retry).
+func (db *Postgres) withSession(ctx context.Context, fn func(*sql.Conn) error) error {
+	for attempt := 0; ; attempt++ {
+		conn, err := db.sessionConn(ctx)
+		if err != nil {
+			return err
+		}
+		err = fn(conn)
+		if attempt == 0 && (errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone)) {
+			db.mu.Lock()
+			lost := db.dropSessionLocked()
+			db.mu.Unlock()
+			if lost {
+				return ErrTransactionLost
+			}
+			continue
+		}
+		db.recordTxStatus(conn)
+		return err
+	}
+}
+
+func (db *Postgres) recordTxStatus(conn *sql.Conn) {
+	status := byte(0)
+	_ = conn.Raw(func(dc any) error {
+		if c, ok := dc.(*stdlib.Conn); ok {
+			status = c.Conn().PgConn().TxStatus()
+		}
+		return nil
+	})
+	db.mu.Lock()
+	db.txStatus = status
+	db.mu.Unlock()
+}
+
+// TxStatus reports the editor session's transaction state: "" when idle,
+// "open" inside a transaction, "failed" once a statement in it has errored.
+func (db *Postgres) TxStatus() string {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	switch db.txStatus {
+	case 'T':
+		return "open"
+	case 'E':
+		return "failed"
+	}
+	return ""
 }
 
 func (db *Postgres) GetPrimaryKeyColumnNames(database, table string) ([]string, error) {
@@ -615,12 +768,9 @@ func (db *Postgres) GetPrimaryKeyColumnNames(database, table string) ([]string, 
 	schemaName := splitTableString[0]
 	tableName := splitTableString[1]
 
-	conn, needsClose, err := db.connectionFor(database)
+	conn, err := db.connectionFor(database)
 	if err != nil {
 		return nil, err
-	}
-	if needsClose {
-		defer conn.Close()
 	}
 
 	row, err := conn.Query(`
@@ -672,69 +822,28 @@ func (db *Postgres) GetProvider() string {
 	return db.Provider
 }
 
-// connectToDatabase opens a new connection to the given database without
-// mutating the receiver. The caller must close the returned connection.
-func (db *Postgres) connectToDatabase(database string) (*sql.DB, error) {
-	parsedConn, err := dburl.Parse(db.Urlstr)
-	if err != nil {
-		return nil, err
-	}
-
-	user := parsedConn.User.Username()
-	password, hasPassword := parsedConn.User.Password()
-	host := parsedConn.Hostname()
-	port := parsedConn.Port()
-	if port == "" {
-		port = defaultPort
-	}
-
-	dsn := fmt.Sprintf("host=%s port=%s user=%s dbname=%s sslmode=disable", host, port, user, database)
-	if hasPassword {
-		dsn += fmt.Sprintf(" password=%s", password)
-	}
-
-	conn, err := sql.Open("postgres", dsn)
-	if err != nil {
-		return nil, err
-	}
-
-	return conn, nil
-}
-
-// connectionFor returns a connection to the given database. If it matches
-// the current database, the existing connection is returned (caller must NOT
-// close it). Otherwise a new temporary connection is opened and returned
-// (caller MUST close it).
-func (db *Postgres) connectionFor(database string) (conn *sql.DB, needsClose bool, err error) {
+// connectionFor returns the pool for database, opening one on first use. Each
+// pool shares the connect-time config, so only the database name differs.
+func (db *Postgres) connectionFor(database string) (*sql.DB, error) {
 	if database == db.CurrentDatabase {
-		return db.Connection, false, nil
+		return db.Connection, nil
 	}
-	conn, err = db.connectToDatabase(database)
-	if err != nil {
-		return nil, false, err
-	}
-	return conn, true, nil
-}
-
-func (db *Postgres) SwitchDatabase(database string) error {
-	conn, err := db.connectToDatabase(database)
-	if err != nil {
-		return err
+	if db.cfg == nil {
+		return nil, fmt.Errorf("not connected: cannot reach database %q", database)
 	}
 
-	err = db.Connection.Close()
-	if err != nil {
-		if closeErr := conn.Close(); closeErr != nil {
-			logger.Error("Failed to close postgres connection", map[string]any{"error": closeErr})
-		}
-		return err
+	db.mu.Lock()
+	defer db.mu.Unlock()
+
+	if pool, ok := db.pools[database]; ok {
+		return pool, nil
 	}
-
-	db.Connection = conn
-	db.PreviousDatabase = db.CurrentDatabase
-	db.CurrentDatabase = database
-
-	return nil
+	pool := db.open(db.configFor(database))
+	if db.pools == nil {
+		db.pools = map[string]*sql.DB{}
+	}
+	db.pools[database] = pool
+	return pool, nil
 }
 
 func (db *Postgres) formatTableName(table string) (string, error) {
@@ -836,12 +945,9 @@ func (db *Postgres) GetViews(database string) (map[string][]string, error) {
 		return nil, errors.New("database name is required")
 	}
 
-	conn, needsClose, err := db.connectionFor(database)
+	conn, err := db.connectionFor(database)
 	if err != nil {
 		return nil, err
-	}
-	if needsClose {
-		defer conn.Close()
 	}
 
 	// matviews are absent from information_schema; pg_matviews fills them in
@@ -901,12 +1007,9 @@ func (db *Postgres) GetViewDefinition(database string, name string) (string, err
 		return "", errors.New("view must be in the format schema.view")
 	}
 
-	conn, needsClose, err := db.connectionFor(database)
+	conn, err := db.connectionFor(database)
 	if err != nil {
 		return "", err
-	}
-	if needsClose {
-		defer conn.Close()
 	}
 
 	viewSchema := splitViewString[0]
@@ -942,12 +1045,9 @@ func (db *Postgres) GetTableDDL(database, table string) (string, error) {
 		return "", errors.New("table must be in the format schema.table")
 	}
 
-	conn, needsClose, err := db.connectionFor(database)
+	conn, err := db.connectionFor(database)
 	if err != nil {
 		return "", err
-	}
-	if needsClose {
-		defer conn.Close()
 	}
 
 	tableSchema := splitTableString[0]
