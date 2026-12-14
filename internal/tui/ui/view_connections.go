@@ -45,7 +45,7 @@ func (m Model) viewContent() string {
 	if m.Connecting {
 		body := m.Spinner.View() + accentStyle.Render(" Connecting") + "\n\n" +
 			normalStyle.Render(m.ConnectingTo) + "\n\n" +
-			dimStyle.Render("opening the tunnel + database…")
+			dimStyle.Render("opening the tunnel + database…  esc cancels")
 		return m.renderModal(body)
 	}
 

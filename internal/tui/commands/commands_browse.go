@@ -61,61 +61,61 @@ func stripLeadingComments(q string) string {
 
 // LoadDatabases lists the databases on the live connection.
 func (c *Commands) LoadDatabases(driver drivers.Driver) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		if driver == nil {
 			return types.DatabasesLoadedMsg{}
 		}
 		dbs, err := driver.GetDatabases()
 		return types.DatabasesLoadedMsg{Databases: dbs, Err: err}
-	}
+	})
 }
 
 // LoadTables lists the tables in a database, grouped by schema when the driver
 // uses schemas (Postgres) or under the database name when it does not.
 func (c *Commands) LoadTables(driver drivers.Driver, db string) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		if driver == nil {
 			return types.TablesLoadedMsg{DB: db}
 		}
 		tables, err := driver.GetTables(db)
 		return types.TablesLoadedMsg{DB: db, Tables: tables, Err: err}
-	}
+	})
 }
 
 // LoadViews lists the views in a database, grouped like LoadTables. Postgres
 // includes materialized views.
 func (c *Commands) LoadViews(driver drivers.Driver, db string) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		if driver == nil {
 			return types.ViewsLoadedMsg{DB: db}
 		}
 		views, err := driver.GetViews(db)
 		return types.ViewsLoadedMsg{DB: db, Views: views, Err: err}
-	}
+	})
 }
 
 // LoadViewDefinition fetches a view's SQL definition. name is schema-qualified
 // ("schema.view") for schema drivers, bare otherwise.
 func (c *Commands) LoadViewDefinition(driver drivers.Driver, db, name string) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		if driver == nil {
 			return types.ViewDefinitionLoadedMsg{View: name}
 		}
 		def, err := driver.GetViewDefinition(db, name)
 		return types.ViewDefinitionLoadedMsg{View: name, Definition: def, Err: err}
-	}
+	})
 }
 
 // LoadTableDDL fetches a table's CREATE DDL. table is schema-qualified
 // ("schema.table") for schema drivers, bare otherwise.
 func (c *Commands) LoadTableDDL(driver drivers.Driver, db, table string) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		if driver == nil {
 			return types.TableDDLLoadedMsg{Table: table}
 		}
 		ddl, err := driver.GetTableDDL(db, table)
 		return types.TableDDLLoadedMsg{Table: table, DDL: ddl, Err: err}
-	}
+	})
 }
 
 // MetaKind selects which table-metadata view LoadMeta fetches.
@@ -131,7 +131,7 @@ const (
 // LoadMeta fetches a table-metadata view (columns/constraints/indexes/FKs).
 // Each driver method returns [][]string with row 0 = header, matching the grid.
 func (c *Commands) LoadMeta(driver drivers.Driver, db, table string, kind MetaKind) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		if driver == nil {
 			return types.MetaLoadedMsg{Kind: int(kind), Table: table}
 		}
@@ -150,30 +150,30 @@ func (c *Commands) LoadMeta(driver drivers.Driver, db, table string, kind MetaKi
 			rows, err = driver.GetForeignKeys(db, table)
 		}
 		return types.MetaLoadedMsg{Kind: int(kind), Table: table, Rows: rows, Err: err}
-	}
+	})
 }
 
 // SaveQuery persists a named query for the connection (internal/saved, TOML).
 func (c *Commands) SaveQuery(connIdent, name, query string) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		err := saved.SaveQuery(connIdent, name, query)
 		return types.SavedQuerySavedMsg{Name: name, Query: query, Err: err}
-	}
+	})
 }
 
 // UpdateSavedQuery re-saves an already-named query in place.
 func (c *Commands) UpdateSavedQuery(connIdent, name, query string) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		err := saved.UpdateSavedQuery(connIdent, name, query)
 		return types.SavedQuerySavedMsg{Name: name, Query: query, Err: err}
-	}
+	})
 }
 
 // RunQueries executes statements in order (notebook-style), stopping at the
 // first error, and reports the last statement's result so the grid shows the
 // final SELECT (or the last DML's status).
 func (c *Commands) RunQueries(driver drivers.Driver, stmts []string, readOnly bool, connIdent string) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		if driver == nil || len(stmts) == 0 {
 			return types.QueryExecutedMsg{}
 		}
@@ -212,54 +212,54 @@ func (c *Commands) RunQueries(driver drivers.Driver, stmts []string, readOnly bo
 			last.Info = fmt.Sprintf("ran %d statements — %s", ok, last.Info)
 		}
 		return last
-	}
+	})
 }
 
 // LoadQueryState reads the connection's persisted query buffers (restore on
 // connect).
 func (c *Commands) LoadQueryState(connIdent string) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		st, err := state.Load(connIdent)
 		return types.QueryStateLoadedMsg{State: st, Err: err}
-	}
+	})
 }
 
 // SaveQueryState persists the connection's query buffers (autosave on run;
 // disconnect/quit backstops).
 func (c *Commands) SaveQueryState(connIdent string, st state.State) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		if connIdent == "" {
 			return types.QueryStateSavedMsg{}
 		}
 		return types.QueryStateSavedMsg{Err: state.Save(connIdent, st)}
-	}
+	})
 }
 
 // LoadSavedQueries reads the connection's saved queries.
 func (c *Commands) LoadSavedQueries(connIdent string) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		items, err := saved.ReadSavedQueries(connIdent)
 		return types.SavedQueriesLoadedMsg{Items: items, Err: err}
-	}
+	})
 }
 
 // LoadForeignKeys fetches a table's foreign keys (for FK jump). Row 0 is the
 // header; column names vary by driver and are parsed in the UI layer.
 func (c *Commands) LoadForeignKeys(driver drivers.Driver, db, table string) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		if driver == nil {
 			return types.ForeignKeysLoadedMsg{Table: table}
 		}
 		fks, err := driver.GetForeignKeys(db, table)
 		return types.ForeignKeysLoadedMsg{Table: table, FKs: fks, Err: err}
-	}
+	})
 }
 
 // LoadRecords fetches one page of rows. table must be schema-qualified
 // ("schema.table") for schema drivers, bare otherwise — the tree builds it.
 // Rows[0] is the header row; Total is the unpaginated row count.
 func (c *Commands) LoadRecords(driver drivers.Driver, db, table, where, sort string, offset, limit int) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		if driver == nil {
 			return types.RecordsLoadedMsg{DB: db, Table: table, Offset: offset}
 		}
@@ -271,32 +271,32 @@ func (c *Commands) LoadRecords(driver drivers.Driver, db, table, where, sort str
 			total = -total
 		}
 		return types.RecordsLoadedMsg{DB: db, Table: table, Rows: rows, Total: total, TotalApprox: approx, Offset: offset, Err: err}
-	}
+	})
 }
 
 // LoadPrimaryKey fetches a table's primary key column names (used to target
 // UPDATE/DELETE rows; empty -> whole-row fallback).
 func (c *Commands) LoadPrimaryKey(driver drivers.Driver, db, table string) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		if driver == nil {
 			return types.PrimaryKeyLoadedMsg{Table: table}
 		}
 		cols, err := driver.GetPrimaryKeyColumnNames(db, table)
 		return types.PrimaryKeyLoadedMsg{Table: table, Columns: cols, Err: err}
-	}
+	})
 }
 
 // LoadHistory reads the saved query history for a connection (newest first via
 // the modal's own sort).
 func (c *Commands) LoadHistory(connIdent string) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		path, err := history.GetHistoryFilePath(connIdent)
 		if err != nil {
 			return types.HistoryLoadedMsg{Err: err}
 		}
 		items, err := history.ReadHistory(path, 0)
 		return types.HistoryLoadedMsg{Items: items, Err: err}
-	}
+	})
 }
 
 // LoadColumns fetches a table's column names for the editor autocompleter. db
@@ -304,7 +304,7 @@ func (c *Commands) LoadHistory(connIdent string) tea.Cmd {
 // bare otherwise); register is the key the completer stores them under. Errors
 // are non-fatal (autocomplete is best-effort).
 func (c *Commands) LoadColumns(driver drivers.Driver, db, table, register string) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		if driver == nil {
 			return types.ColumnsLoadedMsg{Table: register}
 		}
@@ -320,24 +320,22 @@ func (c *Commands) LoadColumns(driver drivers.Driver, db, table, register string
 			cols = append(cols, r[0])
 		}
 		return types.ColumnsLoadedMsg{Table: register, Columns: cols}
-	}
+	})
 }
 
 // DeleteHistory removes one history entry (matched by text + timestamp) and
 // returns the remaining items via HistoryLoadedMsg so the modal refreshes.
 func (c *Commands) DeleteHistory(connIdent, queryText string, ts time.Time) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		items, err := history.DeleteQueryFromHistory(connIdent, queryText, ts)
 		return types.HistoryLoadedMsg{Items: items, Err: err}
-	}
+	})
 }
 
 // RunQuery executes a SQL editor query. SELECT-ish queries return rows via
 // ExecuteQuery; everything else runs ExecuteDMLStatement (gated by readOnly).
-// ponytail: history recording deferred — internal/history imports app (tview
-// init); sever that coupling before calling history.AddQueryToHistory here.
 func (c *Commands) RunQuery(driver drivers.Driver, query string, readOnly bool, connIdent string) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		if driver == nil {
 			return types.QueryExecutedMsg{Query: query}
 		}
@@ -360,5 +358,5 @@ func (c *Commands) RunQuery(driver drivers.Driver, query string, readOnly bool, 
 		info, err := driver.ExecuteDMLStatement(ctx, query)
 		recordHistory(connIdent, query)
 		return types.QueryExecutedMsg{Query: query, Info: info, Err: err}
-	}
+	})
 }

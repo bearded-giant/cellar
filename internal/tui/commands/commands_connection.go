@@ -138,6 +138,7 @@ func unsupportedProvider(provider string) error {
 }
 
 func (c *Commands) Connect(conn models.Connection) tea.Cmd {
+	gen := c.session.Load()
 	return func() tea.Msg {
 		driver := c.DriverFor(conn.Provider)
 		if driver == nil {
@@ -145,17 +146,23 @@ func (c *Commands) Connect(conn models.Connection) tea.Cmd {
 		}
 
 		url, tunnel, err := c.openDial(context.Background(), conn, driver)
-		if err != nil {
-			return types.ConnectedMsg{Connection: conn, Err: err}
+		if err == nil {
+			if ro, ok := driver.(drivers.ReadOnlySetter); ok {
+				ro.SetReadOnly(conn.ReadOnly)
+			}
+			err = driver.Connect(url)
 		}
 
-		if ro, ok := driver.(drivers.ReadOnlySetter); ok {
-			ro.SetReadOnly(conn.ReadOnly)
-		}
-		if err := driver.Connect(url); err != nil {
+		// cancelled or superseded while dialing: nobody is waiting for this
+		// connection, so it must not outlive the attempt
+		stale := c.session.Load() != gen
+		if err != nil || stale {
 			_ = driver.Close()
 			if tunnel != nil {
 				_ = tunnel.Close()
+			}
+			if stale {
+				return nil
 			}
 			return types.ConnectedMsg{Connection: conn, Err: err}
 		}

@@ -352,3 +352,33 @@ func TestConnect_PassesReadOnlyToDriverBeforeConnecting(t *testing.T) {
 		}
 	}
 }
+
+func TestScopedCommandDropsResultAfterNewSession(t *testing.T) {
+	stub := &stubDriver{databases: []string{"db"}}
+	c := &Commands{}
+
+	live := c.LoadDatabases(stub)
+	if _, ok := live().(types.DatabasesLoadedMsg); !ok {
+		t.Fatal("a command in its own session must deliver its result")
+	}
+
+	stale := c.LoadDatabases(stub)
+	c.NewSession() // the user disconnected while the query was in flight
+	if msg := stale(); msg != nil {
+		t.Errorf("a result from the previous session must be dropped, got %T", msg)
+	}
+}
+
+func TestConnect_CancelledAttemptClosesWhatItOpened(t *testing.T) {
+	stub := &stubDriver{}
+	c := &Commands{DriverFor: func(string) drivers.Driver { return stub }}
+
+	cmd := c.Connect(models.Connection{URL: "postgres://h/db", Provider: drivers.DriverPostgres})
+	c.NewSession() // esc while connecting
+	if msg := cmd(); msg != nil {
+		t.Errorf("a cancelled connect must not report in, got %T", msg)
+	}
+	if stub.closed != 1 {
+		t.Errorf("a cancelled connect must close its driver, closed = %d", stub.closed)
+	}
+}

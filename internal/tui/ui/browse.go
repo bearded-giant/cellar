@@ -210,6 +210,7 @@ func (m Model) confirmDisconnect() (tea.Model, tea.Cmd) {
 func (m Model) disconnectBrowse() (tea.Model, tea.Cmd) {
 	m.PersistQueryState()         // backstop; autosave-on-run covers the common path
 	commands.CancelRunningQuery() // orphaned results would panic the reset editor
+	m.Cmds.NewSession()           // results still in flight belong to this session
 	closeCmd := closeSession(m.ActiveDriver, m.ActiveTunnel)
 	m.ActiveTunnel = nil
 	m.ActiveDriver = nil

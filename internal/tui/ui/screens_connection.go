@@ -64,6 +64,7 @@ func (m Model) handleConnectionsScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.StatusMsg = "Resolving vault creds..."
 			}
 			m.ConnectionError = ""
+			m.Cmds.NewSession()
 			return m, tea.Batch(m.Cmds.Connect(conn), m.Spinner.Tick)
 		}
 	case "t":
