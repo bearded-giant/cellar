@@ -6,20 +6,30 @@ import (
 	"strings"
 )
 
-// sql keywords that are blocked in read-only mode
+// blocked wherever they appear: these can hide inside a CTE or behind EXPLAIN
 var readOnlyBlockedKeywords = []string{
 	"INSERT", "UPDATE", "DELETE", "DROP", "ALTER",
-	"TRUNCATE", "REPLACE", "MERGE",
+	"TRUNCATE", "MERGE",
 	"GRANT", "REVOKE", "RENAME",
-	"CREATE TABLE", "CREATE INDEX", "CREATE DATABASE",
-	"CREATE SCHEMA", "CREATE VIEW", "CREATE FUNCTION",
-	"CREATE PROCEDURE", "CREATE TRIGGER",
+	"CREATE", "INTO",
+	"SETVAL", "NEXTVAL",
+	// would lift the server-side read-only default the driver sets
+	"READ WRITE", "DEFAULT_TRANSACTION_READ_ONLY", "TRANSACTION_READ_ONLY", "SET_CONFIG",
 }
 
-// sql keywords that are allowed even in read-only mode
+// blocked only as the statement's verb: as bare words they are also ordinary
+// column names (load, lock, copy) or functions (replace)
+var readOnlyBlockedVerbs = []string{
+	"REPLACE", "DO", "CALL", "COPY", "VACUUM", "REINDEX", "CLUSTER", "REFRESH",
+	"COMMENT", "LOCK", "LOAD", "IMPORT", "REASSIGN", "SECURITY LABEL",
+	"RESET ALL", "DISCARD",
+}
+
+// allowed as the statement's opening words even though they contain a blocked keyword
 var readOnlyAllowedKeywords = []string{
 	"CREATE TEMPORARY TABLE", "CREATE TEMP TABLE",
 	"CREATE TEMP VIEW", "CREATE TEMPORARY VIEW",
+	"SHOW",
 }
 
 var (
@@ -27,40 +37,51 @@ var (
 	sqlBlockComment = regexp.MustCompile(`/\*[\s\S]*?\*/`)
 	// literals and quoted identifiers are blanked so their contents can't trip
 	// (or hide from) the keyword scan
+	sqlEscapeString = regexp.MustCompile(`\bE'(?:[^'\\]|\\[\s\S]|'')*'`)
 	sqlSingleQuoted = regexp.MustCompile(`'(?:[^']|'')*'`)
 	sqlDoubleQuoted = regexp.MustCompile(`"(?:[^"]|"")*"`)
 	sqlBacktickID   = regexp.MustCompile("`(?:[^`]|``)*`")
+
+	readOnlyBlockedPattern = keywordPattern(``, readOnlyBlockedKeywords)
+	readOnlyVerbPattern    = keywordPattern(`^`, readOnlyBlockedVerbs)
+	readOnlyAllowedPattern = keywordPattern(`^`, readOnlyAllowedKeywords)
 )
+
+// keywordPattern matches any of the (upper-case) keywords on word boundaries,
+// with flexible whitespace between the words of a multi-word keyword.
+func keywordPattern(anchor string, keywords []string) *regexp.Regexp {
+	alternatives := make([]string, len(keywords))
+	for i, k := range keywords {
+		alternatives[i] = strings.ReplaceAll(regexp.QuoteMeta(k), ` `, `\s+`)
+	}
+	return regexp.MustCompile(anchor + `\b(?:` + strings.Join(alternatives, `|`) + `)\b`)
+}
 
 // IsQueryMutation checks if a SQL query is a mutation operation. Blocked
 // keywords are matched anywhere in the statement (word-bounded, outside
 // strings/comments) — a prefix check alone misses WITH-wrapped DML like
 // "WITH d AS (DELETE ...) SELECT ..." and "EXPLAIN ANALYZE DELETE ...",
 // which drivers execute for real.
+//
+// This is a guard against accidents, not a security boundary: a function call
+// can still write. Postgres connections add default_transaction_read_only on
+// the server; a read-only role is what actually stops a determined user.
 func IsQueryMutation(query string) bool {
 	upperQuery := strings.TrimSpace(strings.ToUpper(query))
 	upperQuery = sqlLineComment.ReplaceAllString(upperQuery, "")
 	upperQuery = sqlBlockComment.ReplaceAllString(upperQuery, "")
+	// E'' first: its backslash-escaped quote would end a plain literal early
+	// and leave the rest of the statement looking like string contents
+	upperQuery = sqlEscapeString.ReplaceAllString(upperQuery, "''")
 	upperQuery = sqlSingleQuoted.ReplaceAllString(upperQuery, "''")
 	upperQuery = sqlDoubleQuoted.ReplaceAllString(upperQuery, `""`)
 	upperQuery = sqlBacktickID.ReplaceAllString(upperQuery, "``")
 	upperQuery = strings.TrimSpace(upperQuery)
 
-	// check if query starts with allowed keywords
-	for _, allowedKeyword := range readOnlyAllowedKeywords {
-		if strings.HasPrefix(upperQuery, allowedKeyword) {
-			return false
-		}
+	if readOnlyAllowedPattern.MatchString(upperQuery) {
+		return false
 	}
-
-	for _, blockedKeyword := range readOnlyBlockedKeywords {
-		pattern := `\b` + strings.ReplaceAll(regexp.QuoteMeta(blockedKeyword), ` `, `\s+`) + `\b`
-		if matched, _ := regexp.MatchString(pattern, upperQuery); matched {
-			return true
-		}
-	}
-
-	return false
+	return readOnlyVerbPattern.MatchString(upperQuery) || readOnlyBlockedPattern.MatchString(upperQuery)
 }
 
 func ValidateQueryForReadOnly(query string) error {

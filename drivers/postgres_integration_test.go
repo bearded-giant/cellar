@@ -344,3 +344,40 @@ func TestPostgresIntegration_ResultRendering(t *testing.T) {
 		t.Errorf("browse rows = %q err = %v, want hex for bytea", recs, err)
 	}
 }
+
+func TestPostgresIntegration_ReadOnlyIsEnforcedByServer(t *testing.T) {
+	url := os.Getenv("CELLAR_PG_URL")
+	if url == "" {
+		t.Skip("CELLAR_PG_URL not set")
+	}
+	pg := &Postgres{}
+	pg.SetReadOnly(true)
+	if err := pg.Connect(url); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(func() { _ = pg.Close() })
+	ctx := context.Background()
+
+	// statements the keyword check cannot see through still fail on the server
+	for _, stmt := range []string{
+		"CREATE TABLE cellar_it_ro (x int)",
+		"SELECT nextval(pg_catalog.format('%I', 'no_such_seq')::regclass)",
+	} {
+		if _, err := pg.ExecuteDMLStatement(ctx, stmt); err == nil {
+			t.Errorf("%q succeeded on a read-only connection", stmt)
+		}
+	}
+	_, err := pg.ExecuteDMLStatement(ctx, "CREATE TABLE cellar_it_ro (x int)")
+	if err == nil || !strings.Contains(err.Error(), "read-only transaction") {
+		t.Errorf("err = %v, want the server's read-only transaction error", err)
+	}
+
+	// pooled connections (browse, metadata) carry the same default
+	var setting string
+	if err := pg.Connection.QueryRowContext(ctx, "SHOW default_transaction_read_only").Scan(&setting); err != nil || setting != "on" {
+		t.Errorf("pool default_transaction_read_only = %q err = %v, want on", setting, err)
+	}
+	if _, _, err := pg.ExecuteQuery(ctx, "SELECT 1", 0); err != nil {
+		t.Errorf("reads must still work: %v", err)
+	}
+}

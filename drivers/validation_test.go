@@ -149,3 +149,66 @@ SELECT 1`,
 		}
 	}
 }
+
+func TestIsQueryMutation_PostgresWrites(t *testing.T) {
+	blocked := []string{
+		"CREATE UNIQUE INDEX i ON t (a)",
+		"CREATE OR REPLACE VIEW v AS SELECT 1",
+		"CREATE MATERIALIZED VIEW mv AS SELECT 1",
+		"CREATE SEQUENCE s",
+		"CREATE EXTENSION pgcrypto",
+		"CREATE TYPE mood AS ENUM ('a')",
+		"CREATE ROLE bob",
+		"CREATE UNLOGGED TABLE t (a int)",
+		"SELECT * INTO newtab FROM t",
+		"CALL do_writes()",
+		"SELECT setval('s', 1)",
+		"SELECT nextval('s')",
+		"COPY t FROM '/tmp/x.csv'",
+		"COPY t TO PROGRAM 'rm -rf /tmp/x'",
+		"VACUUM FULL t",
+		"REINDEX TABLE t",
+		"CLUSTER t USING t_pkey",
+		"REFRESH MATERIALIZED VIEW mv",
+		"COMMENT ON TABLE t IS 'x'",
+		"LOCK TABLE t",
+		"DO $$ BEGIN EXECUTE 'DEL' || 'ETE FROM t'; END $$",
+		"do $$ begin perform 1; end $$",
+		`SELECT E'\''; DELETE FROM t; SELECT ''`,
+		"REPLACE t (a) VALUES (1)",
+		// anything that would lift the server-side read-only default
+		"SET default_transaction_read_only = off",
+		"BEGIN READ WRITE",
+		"START TRANSACTION READ WRITE",
+		"SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE",
+		"RESET ALL",
+		"DISCARD ALL",
+		"SELECT set_config('default_transaction_read_only', 'off', false)",
+	}
+	for _, q := range blocked {
+		if !IsQueryMutation(q) {
+			t.Errorf("IsQueryMutation(%q) = false, want true", q)
+		}
+	}
+
+	allowed := []string{
+		"SELECT replace(name, 'a', 'b') FROM t",
+		"SELECT load, lock, copy, cluster, call, refresh FROM metrics",
+		"SELECT updated_at, deleted, created_by FROM t",
+		"SELECT 'insert into x', E'it\\'s create' FROM t",
+		"SHOW CREATE TABLE users",
+		"show search_path",
+		"SET search_path = audit",
+		"RESET search_path",
+		"BEGIN",
+		"BEGIN READ ONLY",
+		"COMMIT",
+		"EXPLAIN ANALYZE SELECT 1",
+		"SELECT * FROM t FOR SHARE SKIP LOCKED",
+	}
+	for _, q := range allowed {
+		if IsQueryMutation(q) {
+			t.Errorf("IsQueryMutation(%q) = true, want false", q)
+		}
+	}
+}

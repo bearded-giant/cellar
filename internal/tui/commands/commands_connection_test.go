@@ -37,8 +37,11 @@ type stubDriver struct {
 	viewDef string
 	ddl     string
 
-	closed int
+	closed   int
+	readOnly *bool // set once SetReadOnly is called
 }
+
+func (s *stubDriver) SetReadOnly(readOnly bool) { s.readOnly = &readOnly }
 
 func (s *stubDriver) Close() error {
 	s.closed++
@@ -332,5 +335,20 @@ func TestConnect_VaultCommandFailureSkipsDial(t *testing.T) {
 	}
 	if stub.connectedURL != "" {
 		t.Errorf("driver must not dial when vault resolution fails; dialed %q", stub.connectedURL)
+	}
+}
+
+func TestConnect_PassesReadOnlyToDriverBeforeConnecting(t *testing.T) {
+	for _, readOnly := range []bool{true, false} {
+		stub := &stubDriver{}
+		c := &Commands{DriverFor: func(string) drivers.Driver { return stub }}
+
+		msg := c.Connect(models.Connection{URL: "postgres://h/db", Provider: drivers.DriverPostgres, ReadOnly: readOnly})()
+		if err := msg.(types.ConnectedMsg).Err; err != nil {
+			t.Fatalf("connect: %v", err)
+		}
+		if stub.readOnly == nil || *stub.readOnly != readOnly {
+			t.Errorf("driver read-only = %v, want %v", stub.readOnly, readOnly)
+		}
 	}
 }

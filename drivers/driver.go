@@ -49,3 +49,9 @@ type Driver interface {
 	// find a better way to do it. See *ResultsTable.GetPrimaryKeyValue()
 	SetProvider(provider string)
 }
+
+// ReadOnlySetter is implemented by drivers that can have the server itself
+// refuse writes. Call it before Connect.
+type ReadOnlySetter interface {
+	SetReadOnly(readOnly bool)
+}

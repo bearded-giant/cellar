@@ -151,6 +151,9 @@ func (c *Commands) Connect(conn models.Connection) tea.Cmd {
 			}
 		}
 
+		if ro, ok := driver.(drivers.ReadOnlySetter); ok {
+			ro.SetReadOnly(conn.ReadOnly)
+		}
 		if err := driver.Connect(url); err != nil {
 			_ = driver.Close()
 			if tunnel != nil {

@@ -32,6 +32,8 @@ type Postgres struct {
 	// cfg is the parsed config every pool derives from, so TLS settings and URL
 	// params reach the other databases too. nil when Connection was injected.
 	cfg *pgx.ConnConfig
+	// readOnly makes every connection default to read-only transactions
+	readOnly bool
 
 	mu          sync.Mutex
 	pools       map[string]*sql.DB
@@ -125,8 +127,23 @@ func (db *Postgres) configFor(database string) *pgx.ConnConfig {
 	return cfg
 }
 
+// SetReadOnly must be called before Connect. The server then refuses writes
+// on every connection the driver opens, behind the client-side keyword check.
+func (db *Postgres) SetReadOnly(readOnly bool) {
+	db.readOnly = readOnly
+}
+
 func (db *Postgres) open(cfg *pgx.ConnConfig) *sql.DB {
-	pool := stdlib.OpenDB(*cfg)
+	var opts []stdlib.OptionOpenDB
+	if db.readOnly {
+		// set after connecting, not as a startup parameter: poolers reject
+		// startup parameters they do not know
+		opts = append(opts, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
+			_, err := conn.Exec(ctx, "SET default_transaction_read_only = on")
+			return err
+		}))
+	}
+	pool := stdlib.OpenDB(*cfg, opts...)
 	pool.SetMaxOpenConns(pgMaxConns)
 	pool.SetConnMaxIdleTime(pgMaxIdleTime)
 	return pool
