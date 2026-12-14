@@ -222,16 +222,8 @@ func (m Model) openTable(node treeNode) (tea.Model, tea.Cmd) {
 	m.resetPending()
 	m.Browse.IsView = node.Kind == kindView
 	m.Browse.GridErr = ""
-	m.Browse.GridLoading = true
 	m.Focus = types.FocusGrid
-	if m.Browse.IsView { // views have no PK/FK metadata to fetch
-		return m, m.Cmds.LoadRecords(m.ActiveDriver, node.DB, node.Table, "", "", 0, m.Browse.Limit)
-	}
-	return m, tea.Batch(
-		m.Cmds.LoadRecords(m.ActiveDriver, node.DB, node.Table, "", "", 0, m.Browse.Limit),
-		m.Cmds.LoadPrimaryKey(m.ActiveDriver, node.DB, node.Table),
-		m.Cmds.LoadForeignKeys(m.ActiveDriver, node.DB, node.Table),
-	)
+	return m, m.loadTableCmd(!m.Browse.IsView) // views have no PK/FK metadata to fetch
 }
 
 func (m Model) handleBrowseTreeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {

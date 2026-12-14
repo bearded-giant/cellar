@@ -16,6 +16,75 @@ import (
 // so an expand/table-load in one tab is visible in all; grid + DML state is
 // per-tab.
 
+// tabMsg carries a table-load result back to the tab that asked for it, which
+// by then may be a background tab or gone.
+type tabMsg struct {
+	id  int
+	nav bool // primary/foreign-key metadata (matched on NavID) vs a page of rows (LoadID)
+	msg tea.Msg
+}
+
+func tagTab(id int, nav bool, cmd tea.Cmd) tea.Cmd {
+	return func() tea.Msg {
+		msg := cmd()
+		if msg == nil {
+			return nil
+		}
+		return tabMsg{id: id, nav: nav, msg: msg}
+	}
+}
+
+func (b browseState) wants(msg tabMsg) bool {
+	if msg.nav {
+		return b.NavID == msg.id
+	}
+	return b.LoadID == msg.id
+}
+
+// loadTableCmd fetches the active tab's current page; withMeta also loads the
+// table's primary and foreign keys (a newly opened table). Each result is
+// tagged, so a tab switch or a newer load cannot misroute it.
+func (m *Model) loadTableCmd(withMeta bool) tea.Cmd {
+	m.loadSeq++
+	id := m.loadSeq
+	m.Browse.LoadID = id
+	m.Browse.GridLoading = true
+	b := m.Browse
+	records := tagTab(id, false, m.Cmds.LoadRecords(m.ActiveDriver, b.TableDB, b.Table, b.Where, b.Sort, b.Offset, b.Limit))
+	if !withMeta {
+		return records
+	}
+	m.Browse.NavID = id
+	return tea.Batch(
+		records,
+		tagTab(id, true, m.Cmds.LoadPrimaryKey(m.ActiveDriver, b.TableDB, b.Table)),
+		tagTab(id, true, m.Cmds.LoadForeignKeys(m.ActiveDriver, b.TableDB, b.Table)),
+	)
+}
+
+// handleTabMsg delivers a tagged result to its tab: the live mirror when that
+// tab is active, its snapshot otherwise. A result no tab is waiting for
+// (superseded by a newer load, or the tab closed) is dropped.
+func (m Model) handleTabMsg(msg tabMsg) (tea.Model, tea.Cmd) {
+	if m.Browse.wants(msg) {
+		return m.Update(msg.msg)
+	}
+	for i := range m.Tabs {
+		if i == m.TabActive || !m.Tabs[i].wants(msg) {
+			continue
+		}
+		active, status := m.Browse, m.StatusMsg
+		m.Browse = m.Tabs[i]
+		next, cmd := m.Update(msg.msg)
+		nm := next.(Model)
+		nm.Tabs[i] = nm.Browse
+		nm.Browse = active
+		nm.StatusMsg = status // a background load must not rewrite the active tab's status line
+		return nm, cmd
+	}
+	return m, nil
+}
+
 func (m *Model) saveActiveTab() {
 	if m.TabActive >= 0 && m.TabActive < len(m.Tabs) {
 		m.Tabs[m.TabActive] = m.Browse

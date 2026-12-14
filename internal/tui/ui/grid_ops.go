@@ -14,9 +14,7 @@ func (m Model) reloadRecords() (tea.Model, tea.Cmd) {
 	if m.Browse.Table == "" {
 		return m, nil
 	}
-	m.Browse.GridLoading = true
-	return m, m.Cmds.LoadRecords(m.ActiveDriver, m.Browse.TableDB, m.Browse.Table,
-		m.Browse.Where, m.Browse.Sort, m.Browse.Offset, m.Browse.Limit)
+	return m, m.loadTableCmd(false)
 }
 
 // cycleSort rotates the sort on the current column: none -> ASC -> DESC -> none.

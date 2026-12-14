@@ -133,11 +133,6 @@ func (m Model) navigateTable(db, table, label, where, sort string) (tea.Model, t
 	m.Browse.PkColumns = nil
 	m.Browse.FKMap = nil
 	m.Browse.IsView = false // FK targets are always tables
-	m.Browse.GridLoading = true
 	m.Focus = types.FocusGrid
-	return m, tea.Batch(
-		m.Cmds.LoadRecords(m.ActiveDriver, db, table, where, sort, 0, m.Browse.Limit),
-		m.Cmds.LoadPrimaryKey(m.ActiveDriver, db, table),
-		m.Cmds.LoadForeignKeys(m.ActiveDriver, db, table),
-	)
+	return m, m.loadTableCmd(true)
 }

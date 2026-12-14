@@ -55,6 +55,10 @@ type browseState struct {
 
 	GridErr     string
 	GridLoading bool
+	// LoadID / NavID tag the newest page load and table open this tab started;
+	// results carrying an older tag are stale (see tabMsg).
+	LoadID int
+	NavID  int
 
 	// ViewJSON renders the current result page as JSON instead of a table.
 	// JSONLines is the cached split of that render; RowCursor scrolls it.

@@ -60,6 +60,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleTablesLoadedMsg(msg)
 	case types.ViewsLoadedMsg:
 		return m.handleViewsLoadedMsg(msg)
+	case tabMsg:
+		return m.handleTabMsg(msg)
 	case types.RecordsLoadedMsg:
 		return m.handleRecordsLoadedMsg(msg)
 	case types.QueryExecutedMsg:
