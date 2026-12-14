@@ -172,7 +172,7 @@ func TestOpenDial_NonSSHSkipsTunnel(t *testing.T) {
 		Provider: drivers.DriverPostgres,
 		UseSSH:   false,
 	}
-	url, tunnel, err := c.openDial(context.Background(), conn, &stubDriver{})
+	url, tunnel, err := c.openDial(context.Background(), conn, conn.URL, conn.Provider, &stubDriver{})
 	if err != nil {
 		t.Fatalf("openDial error: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestOpenDial_SQLiteNeverTunnels(t *testing.T) {
 		SSHHost:  "bastion",
 		SSHUser:  "deploy",
 	}
-	url, tunnel, err := c.openDial(context.Background(), conn, &stubDriver{})
+	url, tunnel, err := c.openDial(context.Background(), conn, conn.URL, conn.Provider, &stubDriver{})
 	if err != nil {
 		t.Fatalf("openDial error: %v", err)
 	}
@@ -380,5 +380,57 @@ func TestConnect_CancelledAttemptClosesWhatItOpened(t *testing.T) {
 	}
 	if stub.closed != 1 {
 		t.Errorf("a cancelled connect must close its driver, closed = %d", stub.closed)
+	}
+}
+
+func TestConnect_VaultURLDecidesTheProvider(t *testing.T) {
+	var asked []string
+	stub := &stubDriver{}
+	c := &Commands{DriverFor: func(provider string) drivers.Driver {
+		asked = append(asked, provider)
+		return stub
+	}}
+
+	// saved as mysql (or left blank) before the vault URL was known
+	for _, saved := range []string{drivers.DriverMySQL, ""} {
+		asked = nil
+		conn := models.Connection{Name: "vaulted", Provider: saved, VaultCommand: "echo postgres://vault:creds@h:5432/db"}
+		if err := c.Connect(conn)().(types.ConnectedMsg).Err; err != nil {
+			t.Fatalf("saved provider %q: %v", saved, err)
+		}
+		if len(asked) != 1 || asked[0] != drivers.DriverPostgres {
+			t.Errorf("saved provider %q: driver picked for %v, want postgres from the resolved URL", saved, asked)
+		}
+	}
+
+	// without a vault command the saved provider stands
+	asked = nil
+	conn := models.Connection{Name: "plain", Provider: drivers.DriverMySQL, URL: "mysql://h/db"}
+	if err := c.Connect(conn)().(types.ConnectedMsg).Err; err != nil || len(asked) != 1 || asked[0] != drivers.DriverMySQL {
+		t.Errorf("asked = %v err = %v, want the saved mysql provider", asked, err)
+	}
+}
+
+func TestSplitCommand(t *testing.T) {
+	cases := map[string][]string{
+		`vault read -field=url secret/db`:    {"vault", "read", "-field=url", "secret/db"},
+		`op read "op://Private/Prod DB/url"`: {"op", "read", "op://Private/Prod DB/url"},
+		`sh -c 'echo postgres://u:p@h/db'`:   {"sh", "-c", "echo postgres://u:p@h/db"},
+		`  spaced   out  `:                   {"spaced", "out"},
+		`cmd --flag=""`:                      {"cmd", "--flag="},
+		`cmd "" tail`:                        {"cmd", "", "tail"},
+		``:                                   nil,
+	}
+	for line, want := range cases {
+		got := splitCommand(line)
+		if len(got) != len(want) {
+			t.Errorf("splitCommand(%q) = %q, want %q", line, got, want)
+			continue
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Errorf("splitCommand(%q)[%d] = %q, want %q", line, i, got[i], want[i])
+			}
+		}
 	}
 }

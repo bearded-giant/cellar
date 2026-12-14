@@ -96,14 +96,15 @@ func main() {
 				provider = parsed.Driver
 			}
 		}
-		if provider == "" && *connVault != "" {
-			provider = "mysql" // vault-resolved connections are MySQL for now
-		}
 		conn := models.Connection{Name: *connName, URL: *connURL, Provider: provider, DefaultSchema: *connSchema, VaultCommand: *connVault, ReadOnly: *connRO}
 		if err := config.UpsertConnection(path, conn); err != nil {
 			log.Fatalf("add connection: %v", err)
 		}
-		fmt.Printf("cellar: saved connection %q (%s)%s\n", *connName, provider, roSuffix(*connRO))
+		shown := provider
+		if shown == "" {
+			shown = "provider from the vault URL at connect" // only reachable with --vault-command
+		}
+		fmt.Printf("cellar: saved connection %q (%s)%s\n", *connName, shown, roSuffix(*connRO))
 		return
 	}
 
