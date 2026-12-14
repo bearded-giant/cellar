@@ -133,22 +133,20 @@ func (c *Commands) ReorderConnections(conns []models.Connection) tea.Cmd {
 	}
 }
 
+func unsupportedProvider(provider string) error {
+	return fmt.Errorf("unsupported database provider %q (valid: mysql, postgres, sqlite3)", provider)
+}
+
 func (c *Commands) Connect(conn models.Connection) tea.Cmd {
 	return func() tea.Msg {
-		url, tunnel, err := c.openDial(context.Background(), conn)
-		if err != nil {
-			return types.ConnectedMsg{Connection: conn, Err: err}
-		}
-
 		driver := c.DriverFor(conn.Provider)
 		if driver == nil {
-			if tunnel != nil {
-				_ = tunnel.Close()
-			}
-			return types.ConnectedMsg{
-				Connection: conn,
-				Err:        fmt.Errorf("unsupported database provider %q (valid: mysql, postgres, sqlite3)", conn.Provider),
-			}
+			return types.ConnectedMsg{Connection: conn, Err: unsupportedProvider(conn.Provider)}
+		}
+
+		url, tunnel, err := c.openDial(context.Background(), conn, driver)
+		if err != nil {
+			return types.ConnectedMsg{Connection: conn, Err: err}
 		}
 
 		if ro, ok := driver.(drivers.ReadOnlySetter); ok {
@@ -163,7 +161,7 @@ func (c *Commands) Connect(conn models.Connection) tea.Cmd {
 		}
 
 		// keep the tunnel + driver open for the connection's lifetime; the UI closes
-		// the tunnel on disconnect/quit. Closing it here would kill the live pool.
+		// both on disconnect/quit. Closing the tunnel here would kill the live pool.
 		return types.ConnectedMsg{Connection: conn, URL: url, Tunnel: tunnel, Driver: driver}
 	}
 }
@@ -171,7 +169,12 @@ func (c *Commands) Connect(conn models.Connection) tea.Cmd {
 func (c *Commands) TestConnection(conn models.Connection) tea.Cmd {
 	return func() tea.Msg {
 		start := time.Now()
-		url, tunnel, err := c.openDial(context.Background(), conn)
+		driver := c.DriverFor(conn.Provider)
+		if driver == nil {
+			return types.TestResultMsg{Err: unsupportedProvider(conn.Provider)}
+		}
+
+		url, tunnel, err := c.openDial(context.Background(), conn, driver)
 		if err != nil {
 			return types.TestResultMsg{Err: err}
 		}
@@ -180,13 +183,6 @@ func (c *Commands) TestConnection(conn models.Connection) tea.Cmd {
 				_ = tunnel.Close()
 			}
 		}()
-
-		driver := c.DriverFor(conn.Provider)
-		if driver == nil {
-			return types.TestResultMsg{
-				Err: fmt.Errorf("unsupported database provider %q (valid: mysql, postgres, sqlite3)", conn.Provider),
-			}
-		}
 
 		err = driver.TestConnection(url)
 		_ = driver.Close()
@@ -218,10 +214,12 @@ func (c *Commands) TestSSH(conn models.Connection) tea.Cmd {
 	}
 }
 
-// openDial opens the SSH tunnel when the connection uses SSH (never for SQLite,
-// which has no network host) and returns the URL the driver should dial plus
-// the tunnel handle the caller must Close.
-func (c *Commands) openDial(ctx context.Context, conn models.Connection) (string, *helpers.Tunnel, error) {
+// openDial resolves the URL the driver should dial and, when the connection
+// uses SSH (never for SQLite, which has no network host), opens the tunnel the
+// caller must Close. A driver that can dial through the SSH client gets the
+// URL unchanged plus a dial function; the others get a URL rewritten to a
+// loopback port forward.
+func (c *Commands) openDial(ctx context.Context, conn models.Connection, driver drivers.Driver) (string, *helpers.Tunnel, error) {
 	url, err := resolveVaultURL(ctx, conn)
 	if err != nil {
 		return "", nil, err
@@ -234,6 +232,15 @@ func (c *Commands) openDial(ctx context.Context, conn models.Connection) (string
 	sshCfg, err := sshConfigFromConnection(conn)
 	if err != nil {
 		return "", nil, err
+	}
+
+	if dialer, ok := driver.(drivers.ContextDialer); ok {
+		tunnel, err := helpers.OpenSSHDialer(ctx, sshCfg)
+		if err != nil {
+			return "", nil, err
+		}
+		dialer.SetDialFunc(tunnel.DialContext)
+		return url, tunnel, nil
 	}
 
 	rewritten, tunnel, err := helpers.OpenTunnelForURL(ctx, sshCfg, url, defaultDBPort(conn.Provider))

@@ -2,6 +2,7 @@ package drivers
 
 import (
 	"context"
+	"net"
 
 	"github.com/bearded-giant/cellar/models"
 )
@@ -54,4 +55,12 @@ type Driver interface {
 // refuse writes. Call it before Connect.
 type ReadOnlySetter interface {
 	SetReadOnly(readOnly bool)
+}
+
+// ContextDialer is implemented by drivers that can reach the server through a
+// caller-supplied transport (an SSH client) instead of a loopback port forward.
+// The driver keeps the real hostname, so TLS verification and SNI are
+// unaffected by the tunnel. Call it before Connect.
+type ContextDialer interface {
+	SetDialFunc(dial func(ctx context.Context, network, addr string) (net.Conn, error))
 }

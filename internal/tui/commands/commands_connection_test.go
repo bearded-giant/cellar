@@ -172,7 +172,7 @@ func TestOpenDial_NonSSHSkipsTunnel(t *testing.T) {
 		Provider: drivers.DriverPostgres,
 		UseSSH:   false,
 	}
-	url, tunnel, err := c.openDial(context.Background(), conn)
+	url, tunnel, err := c.openDial(context.Background(), conn, &stubDriver{})
 	if err != nil {
 		t.Fatalf("openDial error: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestOpenDial_SQLiteNeverTunnels(t *testing.T) {
 		SSHHost:  "bastion",
 		SSHUser:  "deploy",
 	}
-	url, tunnel, err := c.openDial(context.Background(), conn)
+	url, tunnel, err := c.openDial(context.Background(), conn, &stubDriver{})
 	if err != nil {
 		t.Fatalf("openDial error: %v", err)
 	}

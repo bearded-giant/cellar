@@ -27,6 +27,12 @@ const (
 	defaultTunnelLoopback = "127.0.0.1"
 )
 
+// Keepalive pacing. Vars so tests can shorten them.
+var (
+	sshKeepAliveInterval = 30 * time.Second
+	sshKeepAliveTimeout  = 10 * time.Second
+)
+
 // proxyHandshakeTimeout bounds the SSH handshake over a ProxyCommand (e.g. an
 // SSM session that stalls on bad credentials). Seam for tests. Generous because
 // spawning the proxy + negotiating the session is slower than a raw TCP dial.
@@ -374,24 +380,32 @@ func buildHostKeyCallback() (ssh.HostKeyCallback, error) {
 	return cb, nil
 }
 
-// Tunnel is a local-listener SSH port forward. It accepts connections on a
-// loopback port and forwards each through an SSH client to a remote address.
+// Tunnel carries database connections through an SSH bastion. It either
+// forwards a loopback listener to one remote address (drivers that can only
+// dial a URL) or hands out connections directly through DialContext.
 type Tunnel struct {
-	listener   net.Listener
-	sshClient  *ssh.Client
+	listener   net.Listener // nil for an in-process dialer
+	cfg        *SSHConfig   // kept to redial a dropped bastion session
 	remoteAddr string
 	cancel     context.CancelFunc
 	wg         sync.WaitGroup
 
-	mu     sync.Mutex
-	closed bool
+	mu        sync.Mutex
+	sshClient *ssh.Client
+	closed    bool
 }
 
 func (t *Tunnel) LocalAddr() string {
+	if t.listener == nil {
+		return ""
+	}
 	return t.listener.Addr().String()
 }
 
 func (t *Tunnel) LocalPort() int {
+	if t.listener == nil {
+		return 0
+	}
 	_, p, err := net.SplitHostPort(t.listener.Addr().String())
 	if err != nil {
 		return 0
@@ -409,20 +423,106 @@ func (t *Tunnel) Close() error {
 		return nil
 	}
 	t.closed = true
+	client := t.sshClient
 	t.mu.Unlock()
 
 	t.cancel()
 	var errs []error
-	if err := t.listener.Close(); err != nil {
-		errs = append(errs, err)
+	if t.listener != nil {
+		if err := t.listener.Close(); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	t.wg.Wait()
-	if t.sshClient != nil {
-		if err := t.sshClient.Close(); err != nil {
+	if client != nil {
+		if err := client.Close(); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (t *Tunnel) client() *ssh.Client {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return nil
+	}
+	return t.sshClient
+}
+
+// sshAlive probes the session with a keepalive request, bounded so a
+// half-dead TCP connection cannot stall the caller.
+func sshAlive(client *ssh.Client) bool {
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return err == nil
+	case <-time.After(sshKeepAliveTimeout):
+		return false
+	}
+}
+
+// DialContext opens a connection to addr through the bastion. A session that
+// died quietly (idle NAT timeout, laptop sleep) is redialed once.
+func (t *Tunnel) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	client := t.client()
+	if client == nil {
+		return nil, errors.New("ssh tunnel is closed")
+	}
+	conn, err := client.DialContext(ctx, network, addr)
+	if err == nil || ctx.Err() != nil || sshAlive(client) {
+		return conn, err
+	}
+	client, redialErr := t.redial(client)
+	if redialErr != nil {
+		return nil, fmt.Errorf("%w (ssh reconnect failed: %v)", err, redialErr)
+	}
+	return client.DialContext(ctx, network, addr)
+}
+
+// redial replaces a dead SSH session. Concurrent callers share one redial.
+func (t *Tunnel) redial(dead *ssh.Client) (*ssh.Client, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return nil, errors.New("ssh tunnel is closed")
+	}
+	if t.sshClient != dead {
+		return t.sshClient, nil
+	}
+	if t.cfg == nil {
+		return nil, errors.New("no ssh config to redial with")
+	}
+	client, err := dialSSH(t.cfg)
+	if err != nil {
+		return nil, err
+	}
+	_ = dead.Close()
+	t.sshClient = client
+	return client, nil
+}
+
+// keepAlive closes a session that stops answering, so connections riding it
+// fail fast instead of hanging; the next dial then redials.
+func (t *Tunnel) keepAlive(ctx context.Context) {
+	defer t.wg.Done()
+	ticker := time.NewTicker(sshKeepAliveInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if client := t.client(); client != nil && !sshAlive(client) {
+				_ = client.Close()
+			}
+		}
+	}
 }
 
 func startTunnel(parentCtx context.Context, sshClient *ssh.Client, remoteAddr string, localPort int) (*Tunnel, error) {
@@ -443,8 +543,9 @@ func startTunnel(parentCtx context.Context, sshClient *ssh.Client, remoteAddr st
 		cancel:     cancel,
 	}
 
-	t.wg.Add(1)
+	t.wg.Add(2)
 	go t.acceptLoop(ctx)
+	go t.keepAlive(ctx)
 
 	return t, nil
 }
@@ -465,7 +566,7 @@ func (t *Tunnel) handleConn(ctx context.Context, local net.Conn) {
 	defer t.wg.Done()
 	defer local.Close()
 
-	remote, err := t.sshClient.Dial("tcp", t.remoteAddr)
+	remote, err := t.DialContext(ctx, "tcp", t.remoteAddr)
 	if err != nil {
 		return
 	}
@@ -487,6 +588,24 @@ func (t *Tunnel) handleConn(ctx context.Context, local net.Conn) {
 	}
 }
 
+// OpenSSHDialer dials the bastion and returns a Tunnel whose DialContext
+// reaches any address through it. No local port is opened, and callers keep
+// the real hostname, so TLS verification and SNI work as on a direct dial.
+func OpenSSHDialer(ctx context.Context, cfg *SSHConfig) (*Tunnel, error) {
+	if cfg == nil {
+		return nil, errors.New("SSH configuration is missing")
+	}
+	client, err := dialSSH(cfg)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	t := &Tunnel{sshClient: client, cfg: cfg, cancel: cancel}
+	t.wg.Add(1)
+	go t.keepAlive(ctx)
+	return t, nil
+}
+
 // OpenSSHTunnel dials the bastion and starts a local forward to remoteAddr.
 // The caller owns the returned Tunnel and must Close it.
 func OpenSSHTunnel(ctx context.Context, cfg *SSHConfig, remoteAddr string) (*Tunnel, error) {
@@ -502,6 +621,9 @@ func OpenSSHTunnel(ctx context.Context, cfg *SSHConfig, remoteAddr string) (*Tun
 		_ = client.Close()
 		return nil, err
 	}
+	t.mu.Lock()
+	t.cfg = cfg
+	t.mu.Unlock()
 	return t, nil
 }
 

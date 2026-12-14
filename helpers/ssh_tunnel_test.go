@@ -34,6 +34,20 @@ type testSSHServer struct {
 	allowedUser     string
 	allowedPassword string
 	allowedKey      ssh.PublicKey
+
+	sessMu   sync.Mutex
+	sessions []net.Conn
+}
+
+// DropSessions severs every live client session while the server keeps
+// listening, the way an idle NAT timeout kills a bastion connection.
+func (s *testSSHServer) DropSessions() {
+	s.sessMu.Lock()
+	defer s.sessMu.Unlock()
+	for _, c := range s.sessions {
+		_ = c.Close()
+	}
+	s.sessions = nil
 }
 
 func newTestSSHServer(t *testing.T) *testSSHServer {
@@ -77,6 +91,9 @@ func (s *testSSHServer) acceptLoop(t *testing.T) {
 func (s *testSSHServer) handleConn(t *testing.T, conn net.Conn) {
 	defer s.wg.Done()
 	defer conn.Close()
+	s.sessMu.Lock()
+	s.sessions = append(s.sessions, conn)
+	s.sessMu.Unlock()
 
 	cfg := &ssh.ServerConfig{
 		PasswordCallback: func(c ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
@@ -116,11 +133,18 @@ func (s *testSSHServer) handleConn(t *testing.T, conn net.Conn) {
 			continue
 		}
 		target := parseDirectTCPIP(nc.ExtraData())
-		ch, _, err := nc.Accept()
+		// like sshd: an unreachable target rejects the channel
+		remote, err := net.DialTimeout("tcp", target, 2*time.Second)
 		if err != nil {
+			_ = nc.Reject(ssh.ConnectionFailed, "connect failed")
 			continue
 		}
-		go bridge(ch, target)
+		ch, _, err := nc.Accept()
+		if err != nil {
+			_ = remote.Close()
+			continue
+		}
+		go bridge(ch, remote)
 	}
 }
 
@@ -154,15 +178,8 @@ func itoa(n int) string {
 	return string(buf[i:])
 }
 
-func bridge(ch ssh.Channel, target string) {
+func bridge(ch ssh.Channel, remote net.Conn) {
 	defer ch.Close()
-	if target == "" {
-		return
-	}
-	remote, err := net.DialTimeout("tcp", target, 2*time.Second)
-	if err != nil {
-		return
-	}
 	defer remote.Close()
 	done := make(chan struct{}, 2)
 	go func() { _, _ = io.Copy(remote, ch); done <- struct{}{} }()
@@ -899,3 +916,125 @@ func (f *fakeAgent) Extension(string, []byte) ([]byte, error) { return nil, nil 
 type nopCloser struct{}
 
 func (nopCloser) Close() error { return nil }
+
+// ---------------------------------------------------------------------------
+// in-process dialer + redial
+// ---------------------------------------------------------------------------
+
+func echoRoundTrip(t *testing.T, conn net.Conn, payload string) {
+	t.Helper()
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := conn.Write([]byte(payload)); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	buf := make([]byte, len(payload))
+	if _, err := io.ReadFull(conn, buf); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(buf) != payload {
+		t.Errorf("echoed = %q, want %q", buf, payload)
+	}
+}
+
+func openTestDialer(t *testing.T) (*Tunnel, *testSSHServer, *echoServer) {
+	t.Helper()
+	echo := newEchoServer(t)
+	t.Cleanup(echo.Close)
+	srv := newTestSSHServer(t)
+	t.Cleanup(srv.Close)
+	srv.allowedUser = "alice"
+	srv.allowedPassword = "secret"
+	t.Cleanup(withTempKnownHosts(t, srv.addr, srv.HostPublicKey()))
+
+	host, port := splitForTest(t, srv.addr)
+	tunnel, err := OpenSSHDialer(context.Background(), &SSHConfig{Host: host, Port: port, User: "alice", Password: "secret"})
+	if err != nil {
+		t.Fatalf("OpenSSHDialer: %v", err)
+	}
+	t.Cleanup(func() { _ = tunnel.Close() })
+	return tunnel, srv, echo
+}
+
+func TestSSHDialer_DialsThroughBastionWithoutAListener(t *testing.T) {
+	tunnel, _, echo := openTestDialer(t)
+
+	if tunnel.LocalPort() != 0 || tunnel.LocalAddr() != "" {
+		t.Errorf("an in-process dialer must not open a local port, got %q", tunnel.LocalAddr())
+	}
+	conn, err := tunnel.DialContext(context.Background(), "tcp", echo.addr)
+	if err != nil {
+		t.Fatalf("DialContext: %v", err)
+	}
+	echoRoundTrip(t, conn, "ping")
+}
+
+func TestSSHDialer_RedialsADroppedSession(t *testing.T) {
+	tunnel, srv, echo := openTestDialer(t)
+	first := tunnel.client()
+
+	srv.DropSessions()
+	_ = first.Wait() // the client has noticed the drop
+
+	conn, err := tunnel.DialContext(context.Background(), "tcp", echo.addr)
+	if err != nil {
+		t.Fatalf("DialContext after the bastion session dropped: %v", err)
+	}
+	echoRoundTrip(t, conn, "back")
+	if tunnel.client() == first {
+		t.Error("expected a fresh ssh session after the drop")
+	}
+}
+
+func TestSSHDialer_LiveSessionDialErrorIsNotARedial(t *testing.T) {
+	tunnel, _, _ := openTestDialer(t)
+	first := tunnel.client()
+
+	// nothing listens here: the bastion is fine, the target is not
+	if _, err := tunnel.DialContext(context.Background(), "tcp", "127.0.0.1:1"); err == nil {
+		t.Fatal("dialing a closed port must fail")
+	}
+	if tunnel.client() != first {
+		t.Error("a refused target must not cost the ssh session")
+	}
+}
+
+func TestSSHDialer_ClosedTunnelRefusesDials(t *testing.T) {
+	tunnel, _, echo := openTestDialer(t)
+	if err := tunnel.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := tunnel.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+	if _, err := tunnel.DialContext(context.Background(), "tcp", echo.addr); err == nil {
+		t.Error("a closed tunnel must not dial")
+	}
+}
+
+func TestTunnel_ListenerRedialsADroppedSession(t *testing.T) {
+	echo := newEchoServer(t)
+	defer echo.Close()
+	srv := newTestSSHServer(t)
+	defer srv.Close()
+	srv.allowedUser = "alice"
+	srv.allowedPassword = "secret"
+	defer withTempKnownHosts(t, srv.addr, srv.HostPublicKey())()
+
+	host, port := splitForTest(t, srv.addr)
+	tunnel, err := OpenSSHTunnel(context.Background(), &SSHConfig{Host: host, Port: port, User: "alice", Password: "secret"}, echo.addr)
+	if err != nil {
+		t.Fatalf("OpenSSHTunnel: %v", err)
+	}
+	defer tunnel.Close()
+	first := tunnel.client()
+
+	srv.DropSessions()
+	_ = first.Wait()
+
+	conn, err := net.Dial("tcp", tunnel.LocalAddr())
+	if err != nil {
+		t.Fatalf("dial tunnel: %v", err)
+	}
+	echoRoundTrip(t, conn, "again")
+}

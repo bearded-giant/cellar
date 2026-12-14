@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -34,6 +35,8 @@ type Postgres struct {
 	cfg *pgx.ConnConfig
 	// readOnly makes every connection default to read-only transactions
 	readOnly bool
+	// dial, when set, carries every connection (an SSH bastion)
+	dial pgconn.DialFunc
 
 	mu          sync.Mutex
 	pools       map[string]*sql.DB
@@ -99,6 +102,13 @@ func (db *Postgres) Connect(urlstr string) error {
 	if err != nil {
 		return err
 	}
+	if db.dial != nil {
+		cfg.DialFunc = db.dial
+		// the far side resolves the name: a private hostname need not resolve here
+		cfg.LookupFunc = func(_ context.Context, host string) ([]string, error) {
+			return []string{host}, nil
+		}
+	}
 	pool := db.open(cfg)
 
 	// sslmode=prefer may try twice (TLS, then plain), each bounded by ConnectTimeout
@@ -125,6 +135,11 @@ func (db *Postgres) configFor(database string) *pgx.ConnConfig {
 	cfg := db.cfg.Copy()
 	cfg.Database = database
 	return cfg
+}
+
+// SetDialFunc must be called before Connect.
+func (db *Postgres) SetDialFunc(dial func(ctx context.Context, network, addr string) (net.Conn, error)) {
+	db.dial = dial
 }
 
 // SetReadOnly must be called before Connect. The server then refuses writes
