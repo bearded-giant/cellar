@@ -14,6 +14,7 @@ Go 1.25+. Everything runs through the Makefile or `go` directly.
 - Install: `make install` (→ `~/.local/bin`, tagged version) / `make install-dev` (dev-`<sha>` marker). `PREFIX=/somewhere make install` to relocate.
 - Test all: `make test` (`go test ./...`) — race: `make race`
 - Single package: `go test ./drivers` — single test: `go test ./drivers -run TestIsQueryMutation`
+- Postgres integration tests (skipped unless set): `CELLAR_PG_URL='postgres://user@127.0.0.1:5432/postgres?sslmode=require' go test ./drivers ./helpers -run Integration`. The role needs CREATEDB and pg_signal_backend. Run them after any change to `drivers/postgres.go` or the SSH dialer; sqlmock cannot see catalog-query or session bugs.
 - Vet: `make vet`. Lint (CI gate): `golangci-lint run` — config in `.golangci.yml` (safe variant + gosec/sqlclosecheck/rowserrcheck). No lint make target; run the binary directly.
 - CI (`.github/workflows/ci.yml`) runs golangci-lint, `go test ./...`, `go build ./...` on PRs. Releases fire on pushed `vX.Y.Z` tags via goreleaser.
 
@@ -25,7 +26,18 @@ Standard Elm architecture (Bubble Tea). Three layers, each its own concern:
 
 1. **UI / state** — `internal/tui/ui`. `Model` (`model.go`) holds all state; `Update` (`update.go`) is a message switch delegating to `handle*Msg` / `handleKeyPress`; per-screen views render from the model. Screens are a `types.Screen` enum (`internal/tui/types`).
 2. **Commands** — `internal/tui/commands`. All async/side-effecting work (connect, load tables, run query, persist) is a `tea.Cmd` factory returning a `types.*Msg`. `Commands.DriverFor` is an injectable provider→driver picker so connect-flow tests substitute a stub driver — use it, don't construct drivers inline in command code.
-3. **Drivers** — `drivers`. `Driver` interface (`driver.go`) with three implementations: `MySQL`, `Postgres`, `SQLite`. Long-running methods (`GetRecords`, `ExecuteQuery`, `ExecuteDMLStatement`) take a `context.Context` so `esc` can cancel an in-flight query; metadata getters are ctx-less. Provider strings live in `drivers/constants.go` — note `DriverSqlite = "sqlite3"` (not `"sqlite"`).
+3. **Drivers** — `drivers`. `Driver` interface (`driver.go`) with three implementations: `MySQL`, `Postgres`, `SQLite`. Long-running methods (`GetRecords`, `ExecuteQuery`, `ExecuteDMLStatement`) take a `context.Context` so `esc` can cancel an in-flight query; metadata getters are ctx-less. Provider strings live in `drivers/constants.go` — note `DriverSqlite = "sqlite3"` (not `"sqlite"`). Optional capabilities are separate interfaces the command layer type-asserts for: `ContextDialer` (dial through the SSH client) and `ReadOnlySetter` (server-enforced read-only); both must be called before `Connect`. Whoever holds a driver must `Close()` it.
+
+### Postgres driver (pgx)
+
+`drivers/postgres.go` runs on pgx through its `database/sql` adapter.
+
+- One parsed `pgx.ConnConfig` (`db.cfg`) feeds every pool. Other databases get `configFor(db)`, a copy with only the database name changed, cached in `db.pools`. Never build a DSN by hand: a hand-built one drops the URL's TLS settings and params.
+- The SQL editor runs on one pinned `*sql.Conn` (`withSession`), so transactions and `SET` hold across runs. Browse and metadata use the pool. A session found dead is reopened once; if a transaction died with it the statement is refused with `ErrTransactionLost`, never retried in autocommit.
+- Editor statements go out in simple protocol; catalog queries use bind parameters in exec mode (no server-side prepared statements).
+- Cancel is a server-side cancel request that keeps the connection (`CancelRequestContextWatcherHandler`).
+- `GetRecords` returns a negative total for an estimate; `commands.LoadRecords` turns that into `RecordsLoadedMsg.TotalApprox`.
+- Grid cells use the `NULL&` / `EMPTY&` sentinels in both browse and editor results (`drivers/scan.go`); `displayCell` maps them for display, `gridCell` also strips control characters.
 
 Message types are defined in `internal/tui/types/messages.go`. Data flow for anything async: keypress → `handleKeyPress` returns a `tea.Cmd` from `Commands` → command runs off the UI goroutine → emits a `types.*Msg` → `Update` routes it to a `handle*Msg` that mutates the model.
 
@@ -37,6 +49,13 @@ Both the browse grid and the SQL editor use a "live mirror of the active slice e
 - `m.EditorArea` / `m.EditorContent` / `m.SavedName` / `m.SavedBaseline` mirror `m.QueryTabs[m.QueryTabActive]`
 
 When switching tabs you must sync the live mirror back into the slice **before** loading the new element, and out again after. Editing the mirror without writing it back loses state on the next tab switch. Grep existing tab-switch handlers before touching this.
+
+### Async results must find their owner
+
+Two guards keep a late result from landing in the wrong place. Use them for any new async work:
+
+- **Session**: `Commands.scoped(...)` ties a command to the connection session it was created in; `Commands.NewSession()` (connect start, cancel, disconnect) makes every older command drop its result. Wrap every factory that touches a driver or per-connection file.
+- **Tab**: table loads go through `Model.loadTableCmd`, which tags results with the tab's `LoadID` (rows) or `NavID` (PK/FK) as a `tabMsg`. `handleTabMsg` delivers to the active mirror or the background snapshot, and drops a result no tab is waiting for. Do not call `Cmds.LoadRecords` directly from the UI.
 
 ### Persistence
 
@@ -56,10 +75,15 @@ Config resolution deliberately uses XDG (`$XDG_CONFIG_HOME`, else `~/.config` on
 
 ### Read-only safety
 
-`drivers/validation.go` — `IsQueryMutation` blocks non-SELECT statements for read-only connections **before they reach the wire**. It blanks strings/comments/quoted identifiers first, then word-boundary matches blocked keywords anywhere in the statement (catches `WITH ... (DELETE ...)`, `EXPLAIN ANALYZE DELETE`, etc. — a prefix check is not enough). If you add DML paths, route them through this check.
+`drivers/validation.go` — `IsQueryMutation` blocks non-SELECT statements for read-only connections **before they reach the wire**. It blanks strings/comments/quoted identifiers first, then word-boundary matches blocked keywords anywhere in the statement (catches `WITH ... (DELETE ...)`, `EXPLAIN ANALYZE DELETE`, etc. — a prefix check is not enough). Utility verbs that double as column names (`load`, `lock`, `copy`) are matched only as the statement's first word. If you add DML paths, route them through this check.
+
+The scan is a guard against accidents, not a boundary: a function call can still write. Postgres read-only connections also run `SET default_transaction_read_only = on` on every connection (`ReadOnlySetter`), and the scan blocks the statements that would switch it back.
 
 ## Gotchas
 
 - **Imports are `charm.land/...` vanity paths, not `github.com/charmbracelet/...`** for bubbletea/bubbles/lipgloss v2. Match existing imports; the github paths are a different (older) module.
 - Comments referencing "the tview app" are legacy: `config.toml` is kept byte-compatible with a former tview-based writer (e.g. never persisting SSH port `"22"`). The current code is Bubble Tea only — treat those comments as config-compat notes, not live code.
+- SSH has two shapes in `helpers.Tunnel`: an in-process dialer (`OpenSSHDialer`, used by drivers implementing `ContextDialer`, keeps the real hostname for TLS and SNI) and a loopback port forward with a rewritten URL (`OpenTunnelForURL`, everything else). Both redial a dropped bastion session in `Tunnel.DialContext`.
+- UI-built SQL must quote identifiers with `Model.quoteIdent` / `quotedTable`; bare names break on mixed-case and reserved-word columns.
+- Persisted files are written with `helpers.WriteFileAtomic` (temp file + rename, 0600), never `os.WriteFile` or `os.Create`.
 - The kitty keyboard protocol drives the good keybindings (`ctrl+enter`, `ctrl+]`/`ctrl+[`); everything has a legacy fallback (`ctrl+r`, `ctrl+pgup/pgdn`). Don't add a chord without a fallback.

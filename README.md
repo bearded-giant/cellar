@@ -40,7 +40,9 @@ sqlite:///absolute/path/to/file.db
 
 For SQLite, a bare filesystem path works too — the URL form just saves you setting the provider by hand.
 
-Connections are saved to `~/.config/cellar/config.toml`. Mark a connection read-only in the form and cellar refuses every write for it — any non-SELECT query gets blocked before it reaches the wire.
+Connections are saved to `~/.config/cellar/config.toml`. Mark a connection read-only in the form and cellar refuses every write for it — any non-SELECT query gets blocked before it reaches the wire. On Postgres the server enforces it too: every connection cellar opens defaults to read-only transactions, so a write hiding inside a function call still fails. Treat both as a seatbelt against accidents; if you need a hard guarantee, connect with a role that only has read grants.
+
+A connect that goes nowhere gives up after 10 seconds instead of hanging (set `connect_timeout` in a Postgres URL or `timeout` in a MySQL one to change that), and `esc` cancels one in progress.
 
 Once the list grows past a screenful it scrolls, and `/` filters it live by name or host — the same muscle memory as filtering the schema tree. `K`/`J` reorder entries, `t` test-connects, `D` duplicates.
 
@@ -65,11 +67,23 @@ cellar --add-connection --name "orders-prod" \
   --vault-command "bash /path/to/creds.sh url orders" --read-only
 ```
 
-The command runs to completion before the dial, so it can log into Vault, mint a lease, and print `mysql://user:pass@host:3306/orders`. Only the command string is written to `config.toml` — the resolved credentials live in memory for that session and never touch disk, which is the whole point over baking a temporary URL into the config. If the command fails or prints nothing, the connect is aborted and its stderr comes back as the error, so you can see what Vault complained about. cellar splits the command on whitespace and runs it directly (no shell), so use an absolute path with no spaces, and make sure whatever env the command needs — Vault address, login token, etc. — is present in the shell you launch cellar from.
+The command runs to completion before the dial, so it can log into Vault, mint a lease, and print `mysql://user:pass@host:3306/orders`. The scheme of the URL it prints picks the driver, so the same setup works for a Postgres URL. Only the command string is written to `config.toml` — the resolved credentials live in memory for that session and never touch disk, which is the whole point over baking a temporary URL into the config. If the command fails or prints nothing, the connect is aborted and its stderr comes back as the error, so you can see what Vault complained about. cellar runs the command directly (no shell): it splits on whitespace and keeps single- or double-quoted arguments together, but pipes, `$VARS`, and `~` are not expanded. Make sure whatever env the command needs — Vault address, login token, etc. — is present in the shell you launch cellar from.
 
 ### SSH tunneling
 
 Toggle SSH in the add/edit form (`ctrl+s`) and fill in the bastion host, port, user, and either a private key or a password. cellar forwards the database connection through that bastion for the life of the session. For hosts you only reach through a wrapper — AWS SSM, for example — put the full command in the proxy-command field and cellar runs it instead of dialing directly. Passphrases and passwords are kept in memory only and never written to the config file.
+
+Postgres connections ride the SSH session directly, with no local port in between. The driver still sees the real database hostname, so `sslmode=verify-full` and hosts that route on the TLS server name work through a bastion exactly as they do on a direct connection. MySQL goes through a loopback port forward. Either way cellar sends SSH keepalives and quietly redials a bastion session that dropped, so a laptop sleep or a flaky network costs you a reconnect, not the session.
+
+### Postgres
+
+Postgres URLs take the usual libpq parameters: `sslmode`, `sslrootcert`, `connect_timeout`, `options`, `channel_binding`, and so on. A `~/.pgpass` file and the `PG*` environment variables are honored for anything the URL leaves out. Whatever you connect with applies to every database on that server, so expanding another database in the tree uses the same TLS settings.
+
+The SQL editor keeps one connection of its own for the whole session. `BEGIN` in one run and `COMMIT` in a later one do what you expect, `SET` and temp tables stick, and the status bar shows `TXN` while a transaction is open (`TXN FAILED` once a statement in it has errored). Browsing and the inspector use separate connections, so a half-finished transaction never gets in their way. If the editor's connection drops while idle, the next statement reopens it; if a transaction went down with it, cellar says so and does not run the statement, since it would otherwise commit on its own.
+
+Very large tables show an estimated row count (`rows 1-100 of ~48210000`) instead of counting every row on each page. Filtered views and smaller tables are counted exactly. An unsorted table pages in primary-key order so rows never repeat or go missing between pages.
+
+Neon works with the connection string from its console as is, `channel_binding=require` included. Use the direct host rather than the `-pooler` one: the pooler runs in transaction mode, which drops the session state the editor relies on. If the project has an IP allowlist, go through an allowlisted bastion with the SSH option.
 
 ## Using it
 
@@ -91,6 +105,7 @@ Press `?` or `ctrl+g` anywhere for the full keymap. The essentials:
 | `D` / `d` | duplicate / delete |
 | `K` / `J` | move up / down |
 | `t` / `r` | test / reload |
+| `esc` | cancel a connect in progress |
 | `?` / `q` | help / quit |
 
 ### Schema tree
@@ -160,7 +175,7 @@ There's also an in-app settings screen: press `,` on the connections or browse s
 
 `cellar export` archives your whole config dir — connections, saved queries, query buffers, and history — into a timestamped `tar.gz`. It lands in `BackupDir` if you've set one (see above), else the current directory, and you can pass an explicit path instead (`cellar export ~/some/backup.tar.gz`). The same export is one keypress in the app: `x` on the settings screen (`,`). Mind where you put it: the archive contains your connection credentials.
 
-`cellar import <backup.tar.gz>` restores one. It never merges — your current config dir is moved aside to `cellar.pre-import-<timestamp>` first, so a restore is always reversible. Delete the aside copy once you're happy.
+`cellar import <backup.tar.gz>` restores one. It never merges: the archive is unpacked and checked first, then your current config dir is moved aside to `cellar.pre-import-<timestamp>` and the restored one takes its place, so a restore is always reversible and a bad archive leaves your config untouched. Delete the aside copy once you're happy.
 
 ## Credits
 
