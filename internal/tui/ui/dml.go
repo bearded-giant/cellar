@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -53,8 +54,34 @@ func (m Model) generateDelete() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	row := m.Browse.Rows[m.Browse.RowCursor]
-	stmt := fmt.Sprintf("DELETE FROM %s\nWHERE %s;", m.Browse.Table, m.rowWhereClause(row))
+	where, err := m.rowWhereClause(row)
+	if err != nil {
+		// a WHERE missing a key column would match more rows than the one selected
+		m.StatusMsg = "Error: " + err.Error()
+		return m, nil
+	}
+	stmt := fmt.Sprintf("DELETE FROM %s\nWHERE %s;", m.quotedTable(), where)
 	return m.appendToEditor(stmt)
+}
+
+// quoteIdent quotes one identifier for the live driver, so mixed-case and
+// reserved-word names survive in generated SQL.
+func (m Model) quoteIdent(name string) string {
+	if m.ActiveDriver == nil {
+		return name
+	}
+	return m.ActiveDriver.FormatReference(name)
+}
+
+// quotedTable is the browse table as SQL text: schema and table are quoted
+// separately on schema drivers (the ref splits at its first dot).
+func (m Model) quotedTable() string {
+	if m.Browse.UseSchemas {
+		if schema, table, ok := strings.Cut(m.Browse.Table, "."); ok {
+			return m.quoteIdent(schema) + "." + m.quoteIdent(table)
+		}
+	}
+	return m.quoteIdent(m.Browse.Table)
 }
 
 // generateInsert writes an INSERT template (column list + <col> placeholders)
@@ -67,18 +94,21 @@ func (m Model) generateInsert() (tea.Model, tea.Cmd) {
 		m.StatusMsg = "Views are read-only — no INSERT generation"
 		return m, nil
 	}
+	columns := make([]string, len(m.Browse.Columns))
 	placeholders := make([]string, len(m.Browse.Columns))
 	for i, c := range m.Browse.Columns {
+		columns[i] = m.quoteIdent(c)
 		placeholders[i] = "<" + c + ">"
 	}
 	stmt := fmt.Sprintf("INSERT INTO %s (%s)\nVALUES (%s);",
-		m.Browse.Table, strings.Join(m.Browse.Columns, ", "), strings.Join(placeholders, ", "))
+		m.quotedTable(), strings.Join(columns, ", "), strings.Join(placeholders, ", "))
 	return m.appendToEditor(stmt)
 }
 
 // rowWhereClause builds an equality WHERE for a row: primary-key columns when
-// known, else every column (matches the row but verbose). NULL cells use IS NULL.
-func (m Model) rowWhereClause(row []string) string {
+// known, else every column (matches the row but verbose). NULL cells use IS
+// NULL. It fails rather than leave a column out, which would widen the match.
+func (m Model) rowWhereClause(row []string) (string, error) {
 	cols := m.Browse.PkColumns
 	if len(cols) == 0 {
 		cols = m.Browse.Columns
@@ -87,16 +117,19 @@ func (m Model) rowWhereClause(row []string) string {
 	for _, name := range cols {
 		idx := columnIndex(m.Browse.Columns, name)
 		if idx < 0 || idx >= len(row) {
-			continue
+			return "", fmt.Errorf("column %q is not in this row, cannot target it safely", name)
 		}
 		raw := row[idx]
 		if raw == "NULL&" {
-			parts = append(parts, name+" IS NULL")
+			parts = append(parts, m.quoteIdent(name)+" IS NULL")
 			continue
 		}
-		parts = append(parts, name+" = "+m.ActiveDriver.FormatArgForQueryString(displayCell(raw)))
+		parts = append(parts, m.quoteIdent(name)+" = "+m.ActiveDriver.FormatArgForQueryString(displayCell(raw)))
 	}
-	return strings.Join(parts, " AND ")
+	if len(parts) == 0 {
+		return "", errors.New("no columns to match the row on")
+	}
+	return strings.Join(parts, " AND "), nil
 }
 
 // appendToEditor appends a statement to the editor buffer (blank line between

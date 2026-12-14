@@ -15,13 +15,13 @@ func TestCycleSort(t *testing.T) {
 
 	res, _ := m.cycleSort()
 	m = res.(Model)
-	if m.Browse.Sort != "id ASC" {
-		t.Errorf("first sort = %q, want 'id ASC'", m.Browse.Sort)
+	if m.Browse.Sort != "`id` ASC" {
+		t.Errorf("first sort = %q, want '`id` ASC'", m.Browse.Sort)
 	}
 	res, _ = m.cycleSort()
 	m = res.(Model)
-	if m.Browse.Sort != "id DESC" {
-		t.Errorf("second sort = %q, want 'id DESC'", m.Browse.Sort)
+	if m.Browse.Sort != "`id` DESC" {
+		t.Errorf("second sort = %q, want '`id` DESC'", m.Browse.Sort)
 	}
 	res, _ = m.cycleSort()
 	m = res.(Model)

@@ -22,7 +22,10 @@ func (m Model) cycleSort() (tea.Model, tea.Cmd) {
 	if m.Browse.Table == "" || len(m.Browse.Columns) == 0 {
 		return m, nil
 	}
-	col := m.Browse.Columns[m.Browse.ColCursor]
+	if m.Browse.ColCursor < 0 || m.Browse.ColCursor >= len(m.Browse.Columns) {
+		return m, nil // a reload can shrink the column set under the cursor
+	}
+	col := m.quoteIdent(m.Browse.Columns[m.Browse.ColCursor])
 	switch m.Browse.Sort {
 	case col + " ASC":
 		m.Browse.Sort = col + " DESC"

@@ -103,7 +103,7 @@ func (m Model) jumpFK() (tea.Model, tea.Cmd) {
 		db: m.Browse.TableDB, table: m.Browse.Table, label: m.Browse.Label,
 		where: m.Browse.Where, sort: m.Browse.Sort, offset: m.Browse.Offset,
 	})
-	where := "WHERE " + ref.col + " = " + m.ActiveDriver.FormatArgForQueryString(displayCell(raw))
+	where := "WHERE " + m.quoteIdent(ref.col) + " = " + m.ActiveDriver.FormatArgForQueryString(displayCell(raw))
 	return m.navigateTable(m.Browse.TableDB, ref.qualified(), ref.table, where, "")
 }
 

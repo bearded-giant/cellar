@@ -31,13 +31,13 @@ func TestGenerateDelete_UsesPK(t *testing.T) {
 		t.Fatalf("generateDelete should open the editor, screen=%v", m.Screen)
 	}
 	sql := m.EditorContent
-	if !strings.Contains(sql, "DELETE FROM widgets") {
+	if !strings.Contains(sql, "DELETE FROM `widgets`") {
 		t.Errorf("missing DELETE target:\n%s", sql)
 	}
-	if !strings.Contains(sql, "id = ") || !strings.Contains(sql, "1") {
+	if !strings.Contains(sql, "`id` = ") || !strings.Contains(sql, "1") {
 		t.Errorf("WHERE should target the pk id=1:\n%s", sql)
 	}
-	if strings.Contains(sql, "name = ") {
+	if strings.Contains(sql, "`name` = ") {
 		t.Errorf("PK delete must not include non-pk columns:\n%s", sql)
 	}
 }
@@ -49,7 +49,7 @@ func TestGenerateDelete_NoPKUsesAllColumns(t *testing.T) {
 
 	res, _ := m.generateDelete()
 	sql := res.(Model).EditorContent
-	if !strings.Contains(sql, "id = ") || !strings.Contains(sql, "name = ") {
+	if !strings.Contains(sql, "`id` = ") || !strings.Contains(sql, "`name` = ") {
 		t.Errorf("no-PK delete should constrain on all columns:\n%s", sql)
 	}
 	if !strings.Contains(sql, " AND ") {
@@ -65,7 +65,7 @@ func TestGenerateDelete_NullCellUsesIsNull(t *testing.T) {
 
 	res, _ := m.generateDelete()
 	sql := res.(Model).EditorContent
-	if !strings.Contains(sql, "name IS NULL") {
+	if !strings.Contains(sql, "`name` IS NULL") {
 		t.Errorf("NULL cell should produce IS NULL, not = 'NULL':\n%s", sql)
 	}
 }
@@ -78,7 +78,7 @@ func TestGenerateInsert_Template(t *testing.T) {
 		t.Fatalf("generateInsert should open the editor, screen=%v", m.Screen)
 	}
 	sql := m.EditorContent
-	if !strings.Contains(sql, "INSERT INTO widgets (id, name)") {
+	if !strings.Contains(sql, "INSERT INTO `widgets` (`id`, `name`)") {
 		t.Errorf("missing INSERT column list:\n%s", sql)
 	}
 	if !strings.Contains(sql, "<id>") || !strings.Contains(sql, "<name>") {
@@ -96,7 +96,61 @@ func TestAppendToEditor_KeepsExistingContent(t *testing.T) {
 	if !strings.HasPrefix(sql, "SELECT 1;") {
 		t.Errorf("existing editor content should be preserved:\n%s", sql)
 	}
-	if !strings.Contains(sql, "DELETE FROM widgets") {
+	if !strings.Contains(sql, "DELETE FROM `widgets`") {
 		t.Errorf("new statement should be appended:\n%s", sql)
+	}
+}
+
+func postgresGridModel() Model {
+	m := gridModel()
+	m.ActiveDriver = &drivers.Postgres{}
+	m.Browse.UseSchemas = true
+	m.Browse.Table = "public.Order"
+	m.Browse.Columns = []string{"userId", "order"}
+	m.Browse.Rows = [][]string{{"1", "a"}}
+	m.Browse.PkColumns = []string{"userId"}
+	return m
+}
+
+func TestGeneratedSQL_QuotesPostgresIdentifiers(t *testing.T) {
+	m := postgresGridModel()
+
+	res, _ := m.generateDelete()
+	if got, want := res.(Model).EditorContent, `DELETE FROM "public"."Order"`+"\n"+`WHERE "userId" = '1';`; got != want {
+		t.Errorf("delete =\n%s\nwant\n%s", got, want)
+	}
+
+	res, _ = m.generateInsert()
+	if got, want := res.(Model).EditorContent, `INSERT INTO "public"."Order" ("userId", "order")`+"\n"+`VALUES (<userId>, <order>);`; got != want {
+		t.Errorf("insert =\n%s\nwant\n%s", got, want)
+	}
+
+	m.Browse.ColCursor = 1
+	res, _ = m.cycleSort()
+	if got := res.(Model).Browse.Sort; got != `"order" ASC` {
+		t.Errorf("sort = %q, a reserved-word column must be quoted", got)
+	}
+}
+
+func TestGenerateDelete_RefusesWhenAKeyColumnIsMissing(t *testing.T) {
+	m := postgresGridModel()
+	m.Browse.PkColumns = []string{"userId", "tenant"} // tenant is not in the loaded columns
+
+	res, _ := m.generateDelete()
+	m = res.(Model)
+	if m.EditorContent != "" || m.Screen == types.ScreenEditor {
+		t.Errorf("a DELETE missing a key column would match extra rows, got:\n%s", m.EditorContent)
+	}
+	if !strings.Contains(m.StatusMsg, "tenant") {
+		t.Errorf("StatusMsg = %q, want it to name the missing column", m.StatusMsg)
+	}
+}
+
+func TestCycleSort_CursorPastColumnsIsANoOp(t *testing.T) {
+	m := gridModel()
+	m.Browse.ColCursor = 5
+	res, cmd := m.cycleSort()
+	if cmd != nil || res.(Model).Browse.Sort != "" {
+		t.Error("sorting with the cursor past the column set must do nothing")
 	}
 }

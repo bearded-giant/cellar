@@ -61,8 +61,8 @@ func TestJumpFK_PushesCrumbAndFilters(t *testing.T) {
 	if m.Browse.Table != "owners" {
 		t.Errorf("did not navigate to FK target, table = %q", m.Browse.Table)
 	}
-	if m.Browse.Where != "WHERE oid = '1'" {
-		t.Errorf("filter = %q, want \"WHERE oid = '1'\"", m.Browse.Where)
+	if m.Browse.Where != "WHERE `oid` = '1'" {
+		t.Errorf("filter = %q, want \"WHERE `oid` = '1'\"", m.Browse.Where)
 	}
 
 	// popping the crumb returns to widgets
