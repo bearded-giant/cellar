@@ -53,11 +53,13 @@ func Tokenize(input string) []Token {
 		case ch == '/' && l.peek() == '*':
 			tokens = append(tokens, l.readBlockComment())
 		case ch == '\'':
-			tokens = append(tokens, l.readString())
+			tokens = append(tokens, l.readString(l.afterEscapePrefix()))
 		case ch == '"':
 			tokens = append(tokens, l.readQuotedIdentifier())
 		case ch == '`':
 			tokens = append(tokens, l.readBacktickIdentifier())
+		case ch == '$' && l.dollarTagLen() > 0:
+			tokens = append(tokens, l.readDollarQuoted())
 		case ch == '$' && l.peekRune(1) != '(' && l.peekRune(1) != '\'':
 			tokens = append(tokens, l.readParameter())
 		case ch == '?':
@@ -112,25 +114,85 @@ func (l *sqlLexer) readComment() Token {
 	return Token{Type: Comment, Start: start, End: l.pos}
 }
 
+// shortcut: nests like postgres; mysql ends at the first */, add a dialect flag if that bites
 func (l *sqlLexer) readBlockComment() Token {
 	start := l.pos
 	l.pos += 2 // skip /*
-	for l.pos < len(l.input) {
-		if l.input[l.pos] == '*' && l.peek() == '/' {
+	depth := 1
+	for l.pos < len(l.input) && depth > 0 {
+		switch {
+		case l.input[l.pos] == '*' && l.peek() == '/':
+			depth--
 			l.pos += 2
-			break
+		case l.input[l.pos] == '/' && l.peek() == '*':
+			depth++
+			l.pos += 2
+		default:
+			l.pos++
 		}
-		l.pos++
 	}
 	return Token{Type: Comment, Start: start, End: l.pos}
 }
 
-func (l *sqlLexer) readString() Token {
+// dollarTagLen is the rune length of a postgres dollar-quote opener ($$ or
+// $tag$) at the cursor, or 0 when the $ starts something else ($1).
+func (l *sqlLexer) dollarTagLen() int {
+	// a $ glued to an identifier is part of it (a$b$c), never an opener
+	if l.pos > 0 {
+		if p := l.input[l.pos-1]; isLetter(p) || isDigit(p) || p == '_' {
+			return 0
+		}
+	}
+	i := l.pos + 1
+	if i < len(l.input) && isDigit(l.input[i]) {
+		return 0
+	}
+	for i < len(l.input) && (isLetter(l.input[i]) || isDigit(l.input[i]) || l.input[i] == '_') {
+		i++
+	}
+	if i < len(l.input) && l.input[i] == '$' {
+		return i + 1 - l.pos
+	}
+	return 0
+}
+
+func (l *sqlLexer) readDollarQuoted() Token {
+	start := l.pos
+	tag := l.input[l.pos : l.pos+l.dollarTagLen()]
+	l.pos += len(tag)
+	for l.pos < len(l.input) {
+		if l.input[l.pos] == '$' && l.pos+len(tag) <= len(l.input) && string(l.input[l.pos:l.pos+len(tag)]) == string(tag) {
+			l.pos += len(tag)
+			return Token{Type: String, Start: start, End: l.pos}
+		}
+		l.pos++
+	}
+	return Token{Type: String, Start: start, End: l.pos}
+}
+
+// afterEscapePrefix reports whether the quote at the cursor opens a postgres
+// E'...' string, the only kind where a backslash escapes the quote.
+func (l *sqlLexer) afterEscapePrefix() bool {
+	if l.pos < 1 || (l.input[l.pos-1] != 'e' && l.input[l.pos-1] != 'E') {
+		return false
+	}
+	if l.pos < 2 {
+		return true
+	}
+	prev := l.input[l.pos-2]
+	return !isLetter(prev) && !isDigit(prev) && prev != '_'
+}
+
+func (l *sqlLexer) readString(backslashEscapes bool) Token {
 	start := l.pos
 	quote := l.input[l.pos]
 	l.pos++ // skip opening quote
 	for l.pos < len(l.input) {
 		ch := l.input[l.pos]
+		if backslashEscapes && ch == '\\' && l.pos+1 < len(l.input) {
+			l.pos += 2
+			continue
+		}
 		if ch == quote {
 			l.pos++ // skip closing quote
 			if l.pos < len(l.input) && l.input[l.pos] == quote {
