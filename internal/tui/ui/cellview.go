@@ -25,7 +25,7 @@ func prettyCellLines(value string) []string {
 			}
 		}
 	}
-	return strings.Split(v, "\n")
+	return strings.Split(printable(v, true), "\n")
 }
 
 // wrapLine soft-wraps s into rune-counted chunks of at most width; width <= 0

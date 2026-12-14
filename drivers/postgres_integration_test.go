@@ -324,3 +324,23 @@ func TestPostgresIntegration_UnsortedBrowseFollowsPrimaryKey(t *testing.T) {
 		t.Errorf("single-row pages returned a = %v, want 1,2,3 with no repeats", got)
 	}
 }
+
+func TestPostgresIntegration_ResultRendering(t *testing.T) {
+	pg := pgIntegration(t)
+	rows, _, err := pg.ExecuteQuery(context.Background(), `SELECT NULL::text AS n, ''::text AS e, '\x00ff1b5b'::bytea AS b, ''::bytea AS eb`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"NULL&", "EMPTY&", `\x00ff1b5b`, "EMPTY&"}
+	if len(rows) != 2 || fmt.Sprint(rows[1]) != fmt.Sprint(want) {
+		t.Errorf("editor row = %q, want %q", rows[1], want)
+	}
+
+	pgFixtureSchema(t, pg)
+	mustExec(t, pg, `CREATE TABLE cellar_it.bin (id int PRIMARY KEY, b bytea)`)
+	mustExec(t, pg, `INSERT INTO cellar_it.bin VALUES (1, '\x1b5b324a')`)
+	recs, _, _, err := pg.GetRecords(context.Background(), pg.CurrentDatabase, "cellar_it.bin", "", "", 0, 10)
+	if err != nil || len(recs) != 2 || recs[1][1] != `\x1b5b324a` {
+		t.Errorf("browse rows = %q err = %v, want hex for bytea", recs, err)
+	}
+}

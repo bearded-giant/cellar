@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -30,6 +31,33 @@ func displayCell(s string) string {
 		return ""
 	}
 	return s
+}
+
+// printable swaps control characters for visible stand-ins, so cell data can
+// neither emit terminal escape sequences nor break the row layout. keepLayout
+// leaves newlines and tabs alone for the multi-line viewers.
+func printable(s string, keepLayout bool) string {
+	if !strings.ContainsFunc(s, unicode.IsControl) {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		switch {
+		case keepLayout && (r == '\n' || r == '\t'):
+			return r
+		case r == '\n':
+			return '↵'
+		case r == '\t':
+			return ' '
+		case unicode.IsControl(r):
+			return '·'
+		}
+		return r
+	}, s)
+}
+
+// gridCell is the on-screen text of a grid cell.
+func gridCell(s string) string {
+	return printable(displayCell(s), false)
 }
 
 // truncateRunes / padRunes are rune-counted, not display-width-counted.
@@ -65,11 +93,11 @@ func padRunes(s string, width int) string {
 func colWidths(columns []string, rows [][]string, cap int) []int {
 	w := make([]int, len(columns))
 	for i, c := range columns {
-		w[i] = len([]rune(displayCell(c)))
+		w[i] = len([]rune(gridCell(c)))
 	}
 	for _, row := range rows {
 		for i := 0; i < len(columns) && i < len(row); i++ {
-			if n := len([]rune(displayCell(row[i]))); n > w[i] {
+			if n := len([]rune(gridCell(row[i]))); n > w[i] {
 				w[i] = n
 			}
 		}
@@ -162,7 +190,7 @@ func gridRowText(cells []string, widths []int, start, end int) string {
 	for i := start; i < end && i < len(widths); i++ {
 		val := ""
 		if i < len(cells) {
-			val = displayCell(cells[i])
+			val = gridCell(cells[i])
 		}
 		parts = append(parts, padRunes(val, widths[i]))
 	}
@@ -400,7 +428,7 @@ func (m Model) renderStyledRow(row int, widths []int, cs, ce, width int) string 
 	parts := make([]string, 0, ce-cs)
 	visible := 0
 	for c := cs; c < ce && c < len(widths); c++ {
-		plain := padRunes(displayCell(m.cellValue(row, c)), widths[c])
+		plain := padRunes(gridCell(m.cellValue(row, c)), widths[c])
 		parts = append(parts, m.cellStyle(row, c).Render(plain))
 		visible += widths[c]
 	}

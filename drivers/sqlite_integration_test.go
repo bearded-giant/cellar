@@ -479,3 +479,20 @@ func TestSQLite_RealFile_ExecuteQueryLimitProbe(t *testing.T) {
 		t.Errorf("under-limit query must be unaffected, rows=%d", len(rows))
 	}
 }
+
+func TestSQLite_ExecuteQueryDistinguishesNullFromEmpty(t *testing.T) {
+	db := &SQLite{}
+	if err := db.Connect("sqlite://" + filepath.Join(t.TempDir(), "n.db")); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer db.Close()
+
+	rows, _, err := db.ExecuteQuery(context.Background(), "SELECT NULL AS n, '' AS e, 'x' AS v", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"NULL&", "EMPTY&", "x"}
+	if len(rows) != 2 || !reflect.DeepEqual(rows[1], want) {
+		t.Errorf("rows = %q, want %q", rows, want)
+	}
+}

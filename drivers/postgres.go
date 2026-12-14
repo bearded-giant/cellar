@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -367,30 +368,12 @@ func (db *Postgres) GetRecords(ctx context.Context, database, table, where, sort
 		return nil, 0, queryString, columnsError
 	}
 
+	binary := byteaColumns(paginatedRows, len(columns))
 	records = [][]string{columns}
 	for paginatedRows.Next() {
-		nullStringSlice := make([]sql.NullString, len(columns))
-
-		rowValues := make([]any, len(columns))
-		for i := range nullStringSlice {
-			rowValues[i] = &nullStringSlice[i]
-		}
-
-		if err := paginatedRows.Scan(rowValues...); err != nil {
+		row, err := scanPgCells(paginatedRows, binary)
+		if err != nil {
 			return nil, 0, queryString, err
-		}
-
-		var row []string
-		for _, col := range nullStringSlice {
-			if col.Valid {
-				if col.String == "" {
-					row = append(row, "EMPTY&")
-				} else {
-					row = append(row, col.String)
-				}
-			} else {
-				row = append(row, "NULL&")
-			}
 		}
 
 		records = append(records, row)
@@ -462,20 +445,12 @@ func (db *Postgres) ExecuteQuery(ctx context.Context, query string, limit int) (
 			return err
 		}
 
+		binary := byteaColumns(rows, len(columns))
 		records := make([][]string, 0)
 		for rows.Next() {
-			rowValues := make([]any, len(columns))
-			for i := range columns {
-				rowValues[i] = new(sql.RawBytes)
-			}
-
-			if err := rows.Scan(rowValues...); err != nil {
+			row, err := scanPgCells(rows, binary)
+			if err != nil {
 				return err
-			}
-
-			var row []string
-			for _, col := range rowValues {
-				row = append(row, string(*col.(*sql.RawBytes)))
 			}
 
 			records = append(records, row)
@@ -579,6 +554,36 @@ func (db *Postgres) TxStatus() string {
 		return "failed"
 	}
 	return ""
+}
+
+// byteaColumns flags which of the n result columns hold raw bytes.
+func byteaColumns(rows *sql.Rows, n int) []bool {
+	binary := make([]bool, n)
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return binary
+	}
+	for i, t := range types {
+		if i < n {
+			binary[i] = t.DatabaseTypeName() == "BYTEA"
+		}
+	}
+	return binary
+}
+
+// scanPgCells is scanCells with bytea shown the way psql prints it (\x hex):
+// raw bytes in a cell would reach the terminal as control sequences.
+func scanPgCells(rows *sql.Rows, binary []bool) ([]string, error) {
+	row, err := scanCells(rows, len(binary))
+	if err != nil {
+		return nil, err
+	}
+	for i, isBinary := range binary {
+		if isBinary && row[i] != "NULL&" && row[i] != "EMPTY&" {
+			row[i] = `\x` + hex.EncodeToString([]byte(row[i]))
+		}
+	}
+	return row, nil
 }
 
 // reltuples is -1 until the table is first analyzed, which falls through to an exact count

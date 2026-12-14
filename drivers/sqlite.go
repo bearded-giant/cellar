@@ -407,23 +407,9 @@ func (db *SQLite) ExecuteQuery(ctx context.Context, query string, limit int) ([]
 
 	records := make([][]string, 0)
 	for rows.Next() {
-		rowValues := make([]any, len(columns))
-		for i := range columns {
-			rowValues[i] = new(sql.RawBytes)
-		}
-
-		err = rows.Scan(rowValues...)
+		row, err := scanCells(rows, len(columns))
 		if err != nil {
 			return nil, 0, err
-		}
-
-		var row []string
-		for _, col := range rowValues {
-			if col == nil {
-				row = append(row, "NULL")
-			} else {
-				row = append(row, string(*col.(*sql.RawBytes)))
-			}
 		}
 
 		records = append(records, row)
