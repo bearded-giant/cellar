@@ -77,7 +77,7 @@ Postgres connections ride the SSH session directly, with no local port in betwee
 
 ### Postgres
 
-Postgres URLs take the usual libpq parameters: `sslmode`, `sslrootcert`, `connect_timeout`, `options`, `channel_binding`, and so on. A `~/.pgpass` file and the `PG*` environment variables are honored for anything the URL leaves out. Whatever you connect with applies to every database on that server, so expanding another database in the tree uses the same TLS settings.
+Postgres URLs take the usual libpq parameters: `sslmode`, `sslrootcert`, `connect_timeout`, `options`, `channel_binding`, and so on. A `~/.pgpass` file and the `PG*` environment variables are honored for anything the URL leaves out. If neither the URL nor `PGSSLMODE` picks an `sslmode`, cellar requires TLS, so a local server without it needs `sslmode=disable` spelled out. Whatever you connect with applies to every database on that server, so expanding another database in the tree uses the same TLS settings.
 
 The SQL editor keeps one connection of its own for the whole session. `BEGIN` in one run and `COMMIT` in a later one do what you expect, `SET` and temp tables stick, and the status bar shows `TXN` while a transaction is open (`TXN FAILED` once a statement in it has errored). Browsing and the inspector use separate connections, so a half-finished transaction never gets in their way. If the editor's connection drops while idle, the next statement reopens it; if a transaction went down with it, cellar says so and does not run the statement, since it would otherwise commit on its own.
 

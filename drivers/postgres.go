@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,9 +61,19 @@ func (db *Postgres) TestConnection(urlstr string) error {
 }
 
 func newPostgresConfig(urlstr string) (*pgx.ConnConfig, error) {
-	// pgx only knows postgres:// and postgresql://; keep the pg:// and pgsql:// aliases working
-	if u, err := url.Parse(urlstr); err == nil && (u.Scheme == "pg" || u.Scheme == "pgsql") {
-		u.Scheme = "postgres"
+	if u, err := url.Parse(urlstr); err == nil && u.Scheme != "" {
+		// pgx only knows postgres:// and postgresql://; keep the pg:// and pgsql:// aliases working
+		if u.Scheme == "pg" || u.Scheme == "pgsql" {
+			u.Scheme = "postgres"
+		}
+		// pgx defaults to sslmode=prefer, which falls back to plaintext without a word;
+		// unix sockets (no host, or a path) carry no tls
+		q := u.Query()
+		socket := u.Hostname() == "" || strings.HasPrefix(q.Get("host"), "/")
+		if !q.Has("sslmode") && os.Getenv("PGSSLMODE") == "" && !socket {
+			q.Set("sslmode", "require")
+			u.RawQuery = q.Encode()
+		}
 		urlstr = u.String()
 	}
 	cfg, err := pgx.ParseConfig(urlstr)

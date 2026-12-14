@@ -34,6 +34,7 @@ Standard Elm architecture (Bubble Tea). Three layers, each its own concern:
 
 - One parsed `pgx.ConnConfig` (`db.cfg`) feeds every pool. Other databases get `configFor(db)`, a copy with only the database name changed, cached in `db.pools`. Never build a DSN by hand: a hand-built one drops the URL's TLS settings and params.
 - The SQL editor runs on one pinned `*sql.Conn` (`withSession`), so transactions and `SET` hold across runs. Browse and metadata use the pool. A session found dead is reopened once; if a transaction died with it the statement is refused with `ErrTransactionLost`, never retried in autocommit.
+- `newPostgresConfig` adds `sslmode=require` when the URL and `PGSSLMODE` are both silent (pgx alone defaults to `prefer`, which falls back to plaintext).
 - Editor statements go out in simple protocol; catalog queries use bind parameters in exec mode (no server-side prepared statements).
 - Cancel is a server-side cancel request that keeps the connection (`CancelRequestContextWatcherHandler`).
 - `GetRecords` returns a negative total for an estimate; `commands.LoadRecords` turns that into `RecordsLoadedMsg.TotalApprox`.

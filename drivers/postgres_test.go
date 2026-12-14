@@ -832,3 +832,45 @@ func TestPostgres_GetRecords_FilterCountsExactly(t *testing.T) {
 		t.Errorf("Unfulfilled expectations: %s", err)
 	}
 }
+
+func TestNewPostgresConfig_RequiresTLSUnlessToldOtherwise(t *testing.T) {
+	t.Setenv("PGSSLMODE", "")
+
+	plaintextAllowed := func(urlstr string) bool {
+		t.Helper()
+		cfg, err := newPostgresConfig(urlstr)
+		if err != nil {
+			t.Fatalf("%s: %v", urlstr, err)
+		}
+		if cfg.TLSConfig == nil {
+			return true
+		}
+		for _, fb := range cfg.Fallbacks {
+			if fb.TLSConfig == nil {
+				return true
+			}
+		}
+		return false
+	}
+
+	if plaintextAllowed("postgres://u@db.example.com/app") {
+		t.Error("a URL with no sslmode must not fall back to plaintext")
+	}
+	if plaintextAllowed("postgres://u@db.example.com/app?connect_timeout=3") {
+		t.Error("other params must not switch the TLS default off")
+	}
+	if !plaintextAllowed("postgres://u@localhost/app?sslmode=disable") {
+		t.Error("an explicit sslmode=disable must be honored")
+	}
+	if !plaintextAllowed("postgres://u@localhost/app?sslmode=prefer") {
+		t.Error("an explicit sslmode=prefer must keep its plaintext fallback")
+	}
+	if !plaintextAllowed("postgres:///app?host=/var/run/postgresql") {
+		t.Error("a unix socket must not be forced onto TLS")
+	}
+
+	t.Setenv("PGSSLMODE", "disable")
+	if !plaintextAllowed("postgres://u@localhost/app") {
+		t.Error("PGSSLMODE must still decide when the URL is silent")
+	}
+}
