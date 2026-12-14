@@ -186,3 +186,121 @@ func TestPostgresIntegration_ApplicationName(t *testing.T) {
 		t.Errorf("application_name = %q, want cellar", name)
 	}
 }
+
+func pgFixtureSchema(t *testing.T, pg *Postgres) {
+	t.Helper()
+	mustExec(t, pg, "DROP SCHEMA IF EXISTS cellar_it CASCADE")
+	t.Cleanup(func() { mustExec(t, pg, "DROP SCHEMA IF EXISTS cellar_it CASCADE") })
+	for _, stmt := range []string{
+		`CREATE SCHEMA cellar_it`,
+		`CREATE TYPE cellar_it.mood AS ENUM ('a', 'b')`,
+		`CREATE TABLE cellar_it.cpk (a int, b int, c text, PRIMARY KEY (b, a), CONSTRAINT c_chk CHECK (c <> ''))`,
+		`CREATE TABLE cellar_it.child (id int PRIMARY KEY, pb int, pa int, CONSTRAINT child_fk FOREIGN KEY (pb, pa) REFERENCES cellar_it.cpk (b, a))`,
+		`CREATE TABLE cellar_it.part (id int, ts date) PARTITION BY RANGE (ts)`,
+		`CREATE INDEX part_id_idx ON cellar_it.part (id)`,
+		`CREATE TABLE cellar_it.plain (id int PRIMARY KEY, lower_name text)`,
+		`CREATE UNIQUE INDEX plain_expr_idx ON cellar_it.plain (lower(lower_name), id)`,
+		`CREATE TABLE cellar_it."MixedCase" ("userId" int PRIMARY KEY, "order" cellar_it.mood, tags text[])`,
+		`CREATE TABLE cellar_it."a.b" (id int)`,
+		`INSERT INTO cellar_it."a.b" VALUES (1)`,
+		`CREATE TABLE cellar_it."we""ird" (id int)`,
+		`INSERT INTO cellar_it."we""ird" VALUES (2)`,
+	} {
+		mustExec(t, pg, stmt)
+	}
+}
+
+func rowsWhere(rows [][]string, col int, want string) [][]string {
+	var out [][]string
+	for _, r := range rows[1:] {
+		if r[col] == want {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func TestPostgresIntegration_Metadata(t *testing.T) {
+	pg := pgIntegration(t)
+	pgFixtureSchema(t, pg)
+	db := pg.CurrentDatabase
+
+	t.Run("constraints list each key column once and include checks", func(t *testing.T) {
+		rows, err := pg.GetConstraints(db, "cellar_it.cpk")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pk := rowsWhere(rows, 2, "PRIMARY KEY")
+		if len(pk) != 2 || pk[0][1] != "b" || pk[1][1] != "a" {
+			t.Errorf("primary key rows = %v, want b then a", pk)
+		}
+		chk := rowsWhere(rows, 2, "CHECK")
+		if len(chk) != 1 || chk[0][0] != "c_chk" || !strings.Contains(chk[0][3], "<>") {
+			t.Errorf("check rows = %v", chk)
+		}
+	})
+
+	t.Run("primary key columns come back in key order", func(t *testing.T) {
+		cols, err := pg.GetPrimaryKeyColumnNames(db, "cellar_it.cpk")
+		if err != nil || len(cols) != 2 || cols[0] != "b" || cols[1] != "a" {
+			t.Errorf("cols = %v err = %v, want [b a]", cols, err)
+		}
+	})
+
+	t.Run("foreign keys pair columns in order", func(t *testing.T) {
+		rows, err := pg.GetForeignKeys(db, "cellar_it.child")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := [][]string{
+			{"child_fk", "pb", "cellar_it", "cpk", "b"},
+			{"child_fk", "pa", "cellar_it", "cpk", "a"},
+		}
+		if fmt.Sprint(rows[1:]) != fmt.Sprint(want) {
+			t.Errorf("fks = %v, want %v", rows[1:], want)
+		}
+	})
+
+	t.Run("indexes cover partitioned tables and expressions", func(t *testing.T) {
+		rows, err := pg.GetIndexes(db, "cellar_it.part")
+		if err != nil || len(rowsWhere(rows, 0, "part_id_idx")) != 1 {
+			t.Errorf("partitioned table indexes = %v err = %v", rows, err)
+		}
+		rows, err = pg.GetIndexes(db, "cellar_it.plain")
+		if err != nil {
+			t.Fatal(err)
+		}
+		expr := rowsWhere(rows, 0, "plain_expr_idx")
+		if len(expr) != 2 || expr[0][1] != "lower(lower_name)" || expr[1][1] != "id" || expr[0][3] != "YES" {
+			t.Errorf("expression index rows = %v", expr)
+		}
+	})
+
+	t.Run("columns report real type names", func(t *testing.T) {
+		rows, err := pg.GetTableColumns(db, "cellar_it.MixedCase")
+		if err != nil || len(rows) != 4 {
+			t.Fatalf("rows = %v err = %v", rows, err)
+		}
+		if rows[1][0] != "userId" || rows[1][1] != "integer" || rows[1][2] != "NO" {
+			t.Errorf("userId row = %v", rows[1])
+		}
+		if !strings.HasSuffix(rows[2][1], "mood") || rows[3][1] != "text[]" {
+			t.Errorf("types = %q, %q; want the enum name and text[]", rows[2][1], rows[3][1])
+		}
+	})
+
+	t.Run("names with dots and quotes resolve", func(t *testing.T) {
+		for ref, want := range map[string]string{`cellar_it.a.b`: "1", `cellar_it.we"ird`: "2"} {
+			rows, _, _, err := pg.GetRecords(context.Background(), db, ref, "", "", 0, 10)
+			if err != nil || len(rows) != 2 || rows[1][0] != want {
+				t.Errorf("GetRecords(%q) rows = %v err = %v", ref, rows, err)
+			}
+			if _, err := pg.GetTableColumns(db, ref); err != nil {
+				t.Errorf("GetTableColumns(%q): %v", ref, err)
+			}
+			if _, err := pg.GetTableDDL(db, ref); err != nil {
+				t.Errorf("GetTableDDL(%q): %v", ref, err)
+			}
+		}
+	})
+}

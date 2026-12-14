@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -420,8 +421,8 @@ func TestPostgres_GetTableColumns(t *testing.T) {
 		"", // Empty comment
 	)
 
-	mock.ExpectQuery("SELECT c.column_name, c.data_type, c.is_nullable, c.column_default, COALESCE(pd.description, '') as comment FROM information_schema.columns c LEFT JOIN pg_class pc ON pc.relname = c.table_name AND pc.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = c.table_schema) LEFT JOIN pg_namespace pn ON pn.nspname = c.table_schema AND pn.oid = pc.relnamespace LEFT JOIN pg_description pd ON pd.objoid = pc.oid AND pd.objsubid = c.ordinal_position WHERE c.table_catalog = $1 AND c.table_schema = $2 AND c.table_name = $3 ORDER by c.ordinal_position").
-		WithArgs(DBNamePostgres, schemaPostgres, tableNamePostgres).
+	mock.ExpectQuery(pgColumnsQuery).
+		WithArgs(schemaPostgres, tableNamePostgres).
 		WillReturnRows(rows)
 
 	columns, err := pg.GetTableColumns(DBNamePostgres, schemaAndTablePostgres)
@@ -453,7 +454,7 @@ func TestPostgres_GetTableColumns_Error(t *testing.T) {
 	defer db.Close()
 
 	pg := &Postgres{Connection: db, CurrentDatabase: DBNamePostgres}
-	mock.ExpectQuery("SELECT c.column_name, c.data_type, c.is_nullable, c.column_default, COALESCE\\(pd.description, ''\\) as comment FROM information_schema.columns c LEFT JOIN pg_class pc ON pc.relname = c.table_name AND pc.relnamespace = \\(SELECT oid FROM pg_namespace WHERE nspname = c.table_schema\\) LEFT JOIN pg_namespace pn ON pn.nspname = c.table_schema AND pn.oid = pc.relnamespace LEFT JOIN pg_description pd ON pd.objoid = pc.oid AND pd.objsubid = c.ordinal_position WHERE c.table_catalog = \\$1 AND c.table_schema = \\$2 AND c.table_name = \\$3 ORDER by c.ordinal_position").WithArgs(DBNamePostgres, schemaPostgres, tableNamePostgres).
+	mock.ExpectQuery(regexp.QuoteMeta(pgColumnsQuery)).
 		WillReturnError(errors.New("query error"))
 
 	_, err = pg.GetTableColumns(DBNamePostgres, schemaAndTablePostgres)
@@ -527,26 +528,7 @@ func TestPostgres_GetForeignKeys(t *testing.T) {
 		"CASCADE", "SET NULL",
 	)
 
-	mock.ExpectQuery(fmt.Sprintf(`
-        SELECT
-            con.conname AS constraint_name,
-            src_att.attname AS column_name,
-            ref_ns.nspname AS foreign_table_schema,
-            ref_cls.relname AS foreign_table_name,
-            ref_att.attname AS foreign_column_name
-        FROM pg_constraint con
-        JOIN pg_class src_cls ON src_cls.oid = con.conrelid
-        JOIN pg_namespace src_ns ON src_ns.oid = src_cls.relnamespace
-        JOIN pg_class ref_cls ON ref_cls.oid = con.confrelid
-        JOIN pg_namespace ref_ns ON ref_ns.oid = ref_cls.relnamespace
-        JOIN LATERAL unnest(con.conkey, con.confkey) AS fk(src_attnum, ref_attnum) ON true
-        JOIN pg_attribute src_att ON src_att.attrelid = con.conrelid AND src_att.attnum = fk.src_attnum
-        JOIN pg_attribute ref_att ON ref_att.attrelid = con.confrelid AND ref_att.attnum = fk.ref_attnum
-        WHERE con.contype = 'f'
-          AND src_ns.nspname = '%s'
-          AND src_cls.relname = '%s'
-        ORDER BY con.conname, src_att.attnum
-  `, schemaPostgres, tableNamePostgres)).WillReturnRows(rows)
+	mock.ExpectQuery(pgForeignKeysQuery).WithArgs(schemaPostgres, tableNamePostgres).WillReturnRows(rows)
 
 	constraints, err := pg.GetForeignKeys(DBNamePostgres, schemaAndTablePostgres)
 	if err != nil {
@@ -579,32 +561,7 @@ func TestPostgres_GetIndexes(t *testing.T) {
 	rows := sqlmock.NewRows([]string{"indexname", "indexdef"}).
 		AddRow("idx_name", "CREATE INDEX idx_name ON test_table USING btree (name)")
 
-	mock.ExpectQuery(fmt.Sprintf(`
-        SELECT
-            i.relname AS index_name,
-            a.attname AS column_name,
-            am.amname AS type
-        FROM
-            pg_namespace n,
-            pg_class t,
-            pg_class i,
-            pg_index ix,
-            pg_attribute a,
-            pg_am am
-        WHERE
-            t.oid = ix.indrelid
-            and i.oid = ix.indexrelid
-            and a.attrelid = t.oid
-            and a.attnum = ANY\(ix.indkey\)
-            and t.relkind = 'r'
-            and am.oid = i.relam
-          	and n.oid = t.relnamespace
-            and n.nspname = '%s'
-            and t.relname = '%s'
-        ORDER BY
-            t.relname,
-            i.relname
-  `, schemaPostgres, tableNamePostgres)).WillReturnRows(rows)
+	mock.ExpectQuery(regexp.QuoteMeta(pgIndexesQuery)).WithArgs(schemaPostgres, tableNamePostgres).WillReturnRows(rows)
 
 	indexes, err := pg.GetIndexes(DBNamePostgres, schemaAndTablePostgres)
 	if err != nil {
@@ -696,18 +653,7 @@ func TestPostgres_GetPrimaryKeyColumnNames(t *testing.T) {
 	rows := sqlmock.NewRows([]string{"column_name"}).
 		AddRow("id")
 
-	mock.ExpectQuery(`
-		SELECT
-			a.attname AS column_name
-		FROM
-			pg_index i
-			JOIN pg_class c ON c.oid = i.indrelid
-			JOIN pg_attribute a ON a.attrelid = c.oid
-				AND a.attnum = ANY \(i.indkey\)
-			JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE
-			relname = \$2 AND nspname = \$1 AND indisprimary
-	`).WithArgs(schemaPostgres, tableNamePostgres).WillReturnRows(rows)
+	mock.ExpectQuery(regexp.QuoteMeta(pgPrimaryKeyQuery)).WithArgs(schemaPostgres, tableNamePostgres).WillReturnRows(rows)
 
 	keys, err := pg.GetPrimaryKeyColumnNames(DBNamePostgres, schemaAndTablePostgres)
 	if err != nil {

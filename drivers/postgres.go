@@ -207,31 +207,37 @@ func (db *Postgres) GetTables(database string) (map[string][]string, error) {
 	return tables, nil
 }
 
-func (db *Postgres) GetTableColumns(database, table string) ([][]string, error) {
+// splitTableRef splits a "schema.table" ref at the first dot, so table names
+// may themselves contain dots.
+// shortcut: a schema name with a dot still mis-splits; pass schema and table separately through Driver to fix
+func splitTableRef(ref string) (schema, table string, err error) {
+	schema, table, ok := strings.Cut(ref, ".")
+	if !ok || schema == "" || table == "" {
+		return "", "", errors.New("table must be in the format schema.table")
+	}
+	return schema, table, nil
+}
+
+// tableConn validates a (database, schema.table) pair and returns the pool for it.
+func (db *Postgres) tableConn(database, ref string) (conn *sql.DB, schema, table string, err error) {
 	if database == "" {
-		return nil, errors.New("database name is required")
+		return nil, "", "", errors.New("database name is required")
 	}
-	if table == "" {
-		return nil, errors.New("table name is required")
+	if ref == "" {
+		return nil, "", "", errors.New("table name is required")
 	}
-
-	splitTableString := strings.Split(table, ".")
-
-	if len(splitTableString) == 1 {
-		return nil, errors.New("table must be in the format schema.table")
+	if schema, table, err = splitTableRef(ref); err != nil {
+		return nil, "", "", err
 	}
-
-	conn, err := db.connectionFor(database)
-	if err != nil {
-		return nil, err
+	if conn, err = db.connectionFor(database); err != nil {
+		return nil, "", "", err
 	}
+	return conn, schema, table, nil
+}
 
-	tableSchema := splitTableString[0]
-	tableName := splitTableString[1]
-
-	query := "SELECT c.column_name, c.data_type, c.is_nullable, c.column_default, COALESCE(pd.description, '') as comment FROM information_schema.columns c LEFT JOIN pg_class pc ON pc.relname = c.table_name AND pc.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = c.table_schema) LEFT JOIN pg_namespace pn ON pn.nspname = c.table_schema AND pn.oid = pc.relnamespace LEFT JOIN pg_description pd ON pd.objoid = pc.oid AND pd.objsubid = c.ordinal_position WHERE c.table_catalog = $1 AND c.table_schema = $2 AND c.table_name = $3 ORDER by c.ordinal_position"
-
-	rows, err := conn.Query(query, database, tableSchema, tableName)
+// queryStrings runs a catalog query and returns header + rows, NULL as "".
+func queryStrings(conn *sql.DB, query string, args ...any) ([][]string, error) {
+	rows, err := conn.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -244,275 +250,77 @@ func (db *Postgres) GetTableColumns(database, table string) ([][]string, error) 
 
 	results := [][]string{columns}
 	for rows.Next() {
-		rowValues := make([]any, len(columns))
-
-		for i := range columns {
-			rowValues[i] = new(sql.RawBytes)
+		values := make([]sql.NullString, len(columns))
+		dest := make([]any, len(columns))
+		for i := range values {
+			dest[i] = &values[i]
 		}
-
-		if err := rows.Scan(rowValues...); err != nil {
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
-
-		var row []string
-		for _, col := range rowValues {
-			row = append(row, string(*col.(*sql.RawBytes)))
+		row := make([]string, len(columns))
+		for i, v := range values {
+			row[i] = v.String
 		}
-
 		results = append(results, row)
 	}
-
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-
 	return results, nil
 }
 
-func (db *Postgres) GetConstraints(database, table string) ([][]string, error) {
-	if database == "" {
-		return nil, errors.New("database name is required")
-	}
-	if table == "" {
-		return nil, errors.New("table name is required")
-	}
+const pgColumnsQuery = `SELECT a.attname AS column_name, format_type(a.atttypid, a.atttypmod) AS data_type, CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS is_nullable, COALESCE(pg_get_expr(ad.adbin, ad.adrelid), '') AS column_default, COALESCE(col_description(a.attrelid, a.attnum), '') AS comment FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum`
 
-	splitTableString := strings.Split(table, ".")
-	if len(splitTableString) == 1 {
-		return nil, errors.New("table must be in the format schema.table")
-	}
-
-	conn, err := db.connectionFor(database)
+func (db *Postgres) GetTableColumns(database, table string) ([][]string, error) {
+	conn, schema, name, err := db.tableConn(database, table)
 	if err != nil {
 		return nil, err
 	}
-
-	tableSchema := splitTableString[0]
-	tableName := splitTableString[1]
-
-	rows, err := conn.Query(fmt.Sprintf(`
-        SELECT
-            tc.constraint_name,
-            kcu.column_name,
-            tc.constraint_type
-        FROM
-            information_schema.table_constraints AS tc
-            JOIN information_schema.key_column_usage AS kcu ON tc.constraint_name = kcu.constraint_name
-            AND tc.table_schema = kcu.table_schema
-            JOIN information_schema.constraint_column_usage AS ccu ON ccu.constraint_name = tc.constraint_name
-            AND ccu.table_schema = tc.table_schema
-        WHERE
-            NOT tc.constraint_type = 'FOREIGN KEY'
-			AND tc.table_schema = '%s'
-            AND tc.table_name = '%s'
-            `, tableSchema, tableName))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	columns, err := rows.Columns()
-	if err != nil {
-		return nil, err
-	}
-
-	constraints := [][]string{columns}
-	for rows.Next() {
-		rowValues := make([]any, len(columns))
-		for i := range columns {
-			rowValues[i] = new(sql.RawBytes)
-		}
-
-		if err := rows.Scan(rowValues...); err != nil {
-			return nil, err
-		}
-
-		var row []string
-		for _, col := range rowValues {
-			row = append(row, string(*col.(*sql.RawBytes)))
-		}
-
-		constraints = append(constraints, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	return constraints, nil
+	return queryStrings(conn, pgColumnsQuery, schema, name)
 }
+
+// one row per constrained column; constraints with no column list (some CHECKs)
+// still get a row. Foreign keys have their own view, and not-null constraints
+// (pg18 catalogs them) would only repeat the columns list.
+const pgConstraintsQuery = `SELECT con.conname AS constraint_name, COALESCE(att.attname, '') AS column_name, CASE con.contype WHEN 'p' THEN 'PRIMARY KEY' WHEN 'u' THEN 'UNIQUE' WHEN 'c' THEN 'CHECK' WHEN 'x' THEN 'EXCLUDE' ELSE con.contype::text END AS constraint_type, pg_get_constraintdef(con.oid) AS definition FROM pg_constraint con JOIN pg_class c ON c.oid = con.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord) ON true LEFT JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = k.attnum WHERE con.contype NOT IN ('f', 'n') AND n.nspname = $1 AND c.relname = $2 ORDER BY con.conname, k.ord`
+
+func (db *Postgres) GetConstraints(database, table string) ([][]string, error) {
+	conn, schema, name, err := db.tableConn(database, table)
+	if err != nil {
+		return nil, err
+	}
+	return queryStrings(conn, pgConstraintsQuery, schema, name)
+}
+
+const pgForeignKeysQuery = `SELECT con.conname AS constraint_name, src_att.attname AS column_name, ref_ns.nspname AS foreign_table_schema, ref_cls.relname AS foreign_table_name, ref_att.attname AS foreign_column_name FROM pg_constraint con JOIN pg_class src_cls ON src_cls.oid = con.conrelid JOIN pg_namespace src_ns ON src_ns.oid = src_cls.relnamespace JOIN pg_class ref_cls ON ref_cls.oid = con.confrelid JOIN pg_namespace ref_ns ON ref_ns.oid = ref_cls.relnamespace JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS fk(src_attnum, ref_attnum, ord) ON true JOIN pg_attribute src_att ON src_att.attrelid = con.conrelid AND src_att.attnum = fk.src_attnum JOIN pg_attribute ref_att ON ref_att.attrelid = con.confrelid AND ref_att.attnum = fk.ref_attnum WHERE con.contype = 'f' AND src_ns.nspname = $1 AND src_cls.relname = $2 ORDER BY con.conname, fk.ord`
 
 func (db *Postgres) GetForeignKeys(database, table string) ([][]string, error) {
-	if database == "" {
-		return nil, errors.New("database name is required")
-	}
-	if table == "" {
-		return nil, errors.New("table name is required")
-	}
-
-	splitTableString := strings.Split(table, ".")
-	if len(splitTableString) == 1 {
-		return nil, errors.New("table must be in the format schema.table")
-	}
-
-	conn, err := db.connectionFor(database)
+	conn, schema, name, err := db.tableConn(database, table)
 	if err != nil {
 		return nil, err
 	}
-
-	tableSchema := splitTableString[0]
-	tableName := splitTableString[1]
-
-	rows, err := conn.Query(fmt.Sprintf(`
-        SELECT
-            con.conname AS constraint_name,
-            src_att.attname AS column_name,
-            ref_ns.nspname AS foreign_table_schema,
-            ref_cls.relname AS foreign_table_name,
-            ref_att.attname AS foreign_column_name
-        FROM pg_constraint con
-        JOIN pg_class src_cls ON src_cls.oid = con.conrelid
-        JOIN pg_namespace src_ns ON src_ns.oid = src_cls.relnamespace
-        JOIN pg_class ref_cls ON ref_cls.oid = con.confrelid
-        JOIN pg_namespace ref_ns ON ref_ns.oid = ref_cls.relnamespace
-        JOIN LATERAL unnest(con.conkey, con.confkey) AS fk(src_attnum, ref_attnum) ON true
-        JOIN pg_attribute src_att ON src_att.attrelid = con.conrelid AND src_att.attnum = fk.src_attnum
-        JOIN pg_attribute ref_att ON ref_att.attrelid = con.confrelid AND ref_att.attnum = fk.ref_attnum
-        WHERE con.contype = 'f'
-          AND src_ns.nspname = '%s'
-          AND src_cls.relname = '%s'
-        ORDER BY con.conname, src_att.attnum
-  `, tableSchema, tableName))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	columns, err := rows.Columns()
-	if err != nil {
-		return nil, err
-	}
-
-	foreignKeys := [][]string{columns}
-	for rows.Next() {
-		rowValues := make([]any, len(columns))
-		for i := range columns {
-			rowValues[i] = new(sql.RawBytes)
-		}
-
-		if err := rows.Scan(rowValues...); err != nil {
-			return nil, err
-		}
-
-		var row []string
-		for _, col := range rowValues {
-			row = append(row, string(*col.(*sql.RawBytes)))
-		}
-
-		foreignKeys = append(foreignKeys, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	return foreignKeys, nil
+	return queryStrings(conn, pgForeignKeysQuery, schema, name)
 }
 
+// one row per index column in key order; expression columns show their
+// expression. No relkind filter, so partitioned tables and matviews list too.
+const pgIndexesQuery = `SELECT i.relname AS index_name, COALESCE(a.attname::text, pg_get_indexdef(ix.indexrelid, k.ord, true)) AS column_name, am.amname AS type, CASE WHEN ix.indisunique THEN 'YES' ELSE 'NO' END AS is_unique FROM pg_index ix JOIN pg_class t ON t.oid = ix.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace JOIN pg_class i ON i.oid = ix.indexrelid JOIN pg_am am ON am.oid = i.relam CROSS JOIN LATERAL generate_series(1, ix.indnatts) AS k(ord) LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ix.indkey[k.ord - 1] AND ix.indkey[k.ord - 1] > 0 WHERE n.nspname = $1 AND t.relname = $2 ORDER BY i.relname, k.ord`
+
 func (db *Postgres) GetIndexes(database, table string) ([][]string, error) {
-	if database == "" {
-		return nil, errors.New("database name is required")
-	}
-	if table == "" {
-		return nil, errors.New("table name is required")
-	}
-
-	splitTableString := strings.Split(table, ".")
-	if len(splitTableString) == 1 {
-		return nil, errors.New("table must be in the format schema.table")
-	}
-
-	conn, err := db.connectionFor(database)
+	conn, schema, name, err := db.tableConn(database, table)
 	if err != nil {
 		return nil, err
 	}
-
-	tableSchema := splitTableString[0]
-	tableName := splitTableString[1]
-
-	rows, err := conn.Query(fmt.Sprintf(`
-        SELECT
-            i.relname AS index_name,
-            a.attname AS column_name,
-            am.amname AS type
-        FROM
-            pg_namespace n,
-            pg_class t,
-            pg_class i,
-            pg_index ix,
-            pg_attribute a,
-            pg_am am
-        WHERE
-            t.oid = ix.indrelid
-            and i.oid = ix.indexrelid
-            and a.attrelid = t.oid
-            and a.attnum = ANY(ix.indkey)
-            and t.relkind = 'r'
-            and am.oid = i.relam
-          	and n.oid = t.relnamespace
-            and n.nspname = '%s'
-            and t.relname = '%s'
-        ORDER BY
-            t.relname,
-            i.relname
-  `, tableSchema, tableName))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	columns, err := rows.Columns()
-	if err != nil {
-		return nil, err
-	}
-
-	indexes := [][]string{columns}
-	for rows.Next() {
-		rowValues := make([]any, len(columns))
-		for i := range columns {
-			rowValues[i] = new(sql.RawBytes)
-		}
-
-		if err := rows.Scan(rowValues...); err != nil {
-			return nil, err
-		}
-
-		var row []string
-		for _, col := range rowValues {
-			row = append(row, string(*col.(*sql.RawBytes)))
-		}
-
-		indexes = append(indexes, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	return indexes, nil
+	return queryStrings(conn, pgIndexesQuery, schema, name)
 }
 
 func (db *Postgres) GetRecords(ctx context.Context, database, table, where, sort string, offset, limit int) (records [][]string, totalRecords int, queryString string, err error) {
-	if database == "" {
-		return nil, 0, "", errors.New("database name is required")
-	}
-	if table == "" {
-		return nil, 0, "", errors.New("table name is required")
-	}
-
-	formattedTableName, err := db.formatTableName(table)
+	conn, _, _, err := db.tableConn(database, table)
 	if err != nil {
 		return nil, 0, "", err
 	}
-
-	conn, err := db.connectionFor(database)
+	formattedTableName, err := db.formatTableName(table)
 	if err != nil {
 		return nil, 0, "", err
 	}
@@ -750,66 +558,24 @@ func (db *Postgres) TxStatus() string {
 	return ""
 }
 
+// key columns in index order, so a composite key comes back as declared
+const pgPrimaryKeyQuery = `SELECT a.attname AS column_name FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid JOIN pg_namespace n ON n.oid = c.relnamespace CROSS JOIN LATERAL generate_series(1, i.indnkeyatts) AS k(ord) JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = i.indkey[k.ord - 1] WHERE n.nspname = $1 AND c.relname = $2 AND i.indisprimary ORDER BY k.ord`
+
 func (db *Postgres) GetPrimaryKeyColumnNames(database, table string) ([]string, error) {
-	if database == "" {
-		return nil, errors.New("database name is required")
-	}
-	if table == "" {
-		return nil, errors.New("table name is required")
-	}
-
-	splitTableString := strings.Split(table, ".")
-	if len(splitTableString) != 2 {
-		return nil, errors.New("table must be in the format schema.table")
-	}
-
-	schemaName := splitTableString[0]
-	tableName := splitTableString[1]
-
-	conn, err := db.connectionFor(database)
+	conn, schema, name, err := db.tableConn(database, table)
 	if err != nil {
 		return nil, err
 	}
-
-	row, err := conn.Query(`
-		SELECT
-			a.attname AS column_name
-		FROM
-			pg_index i
-			JOIN pg_class c ON c.oid = i.indrelid
-			JOIN pg_attribute a ON a.attrelid = c.oid
-				AND a.attnum = ANY (i.indkey)
-			JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE
-			relname = $2 AND nspname = $1 AND indisprimary
-	`, schemaName, tableName)
+	rows, err := queryStrings(conn, pgPrimaryKeyQuery, schema, name)
 	if err != nil {
 		logger.Error("GetPrimaryKeyColumnNames", map[string]any{"error": err.Error()})
 		return nil, err
 	}
-
-	defer row.Close()
-
-	var primaryKeyColumnName []string
-	for row.Next() {
-		var colName string
-		err = row.Scan(&colName)
-		if err != nil {
-			return nil, err
-		}
-
-		if row.Err() != nil {
-			return nil, row.Err()
-		}
-
-		primaryKeyColumnName = append(primaryKeyColumnName, colName)
+	var columns []string
+	for _, row := range rows[1:] {
+		columns = append(columns, row[0])
 	}
-
-	if row.Err() != nil {
-		return nil, row.Err()
-	}
-
-	return primaryKeyColumnName, nil
+	return columns, nil
 }
 
 func (db *Postgres) SetProvider(provider string) {
@@ -845,16 +611,11 @@ func (db *Postgres) connectionFor(database string) (*sql.DB, error) {
 }
 
 func (db *Postgres) formatTableName(table string) (string, error) {
-	splitTableString := strings.Split(table, ".")
-
-	if len(splitTableString) == 1 {
-		return "", errors.New("table must be in the format schema.table")
+	schema, name, err := splitTableRef(table)
+	if err != nil {
+		return "", err
 	}
-
-	tableSchema := splitTableString[0]
-	tableName := splitTableString[1]
-
-	return fmt.Sprintf("\"%s\".\"%s\"", tableSchema, tableName), nil
+	return pgQuoteIdent(schema) + "." + pgQuoteIdent(name), nil
 }
 
 func (db *Postgres) FormatArg(arg any, colType models.CellValueType) any {
@@ -993,25 +754,13 @@ func (db *Postgres) GetProcedureDefinition(_ string, _ string) (string, error) {
 }
 
 func (db *Postgres) GetViewDefinition(database string, name string) (string, error) {
-	if database == "" {
-		return "", errors.New("database name is required")
-	}
 	if name == "" {
 		return "", errors.New("view name is required")
 	}
-
-	splitViewString := strings.Split(name, ".")
-	if len(splitViewString) != 2 {
-		return "", errors.New("view must be in the format schema.view")
-	}
-
-	conn, err := db.connectionFor(database)
+	conn, viewSchema, viewName, err := db.tableConn(database, name)
 	if err != nil {
 		return "", err
 	}
-
-	viewSchema := splitViewString[0]
-	viewName := splitViewString[1]
 
 	var definition string
 	err = conn.QueryRow("SELECT definition FROM pg_matviews WHERE schemaname = $1 AND matviewname = $2", viewSchema, viewName).Scan(&definition)
@@ -1031,25 +780,10 @@ func (db *Postgres) GetViewDefinition(database string, name string) (string, err
 }
 
 func (db *Postgres) GetTableDDL(database, table string) (string, error) {
-	if database == "" {
-		return "", errors.New("database name is required")
-	}
-	if table == "" {
-		return "", errors.New("table name is required")
-	}
-
-	splitTableString := strings.Split(table, ".")
-	if len(splitTableString) != 2 {
-		return "", errors.New("table must be in the format schema.table")
-	}
-
-	conn, err := db.connectionFor(database)
+	conn, tableSchema, tableName, err := db.tableConn(database, table)
 	if err != nil {
 		return "", err
 	}
-
-	tableSchema := splitTableString[0]
-	tableName := splitTableString[1]
 
 	colQuery := "SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, COALESCE(pg_get_expr(ad.adbin, ad.adrelid), '') FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum"
 	colRows, err := conn.Query(colQuery, tableSchema, tableName)
