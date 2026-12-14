@@ -64,6 +64,13 @@ func (db *Postgres) Connect(urlstr string) error {
 	return nil
 }
 
+func (db *Postgres) Close() error {
+	if db.Connection == nil {
+		return nil
+	}
+	return db.Connection.Close()
+}
+
 func (db *Postgres) GetDatabases() ([]string, error) {
 	rows, err := db.Connection.Query("SELECT datname FROM pg_database WHERE datallowconn AND has_database_privilege(current_user, datname, 'CONNECT');")
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/bearded-giant/cellar/drivers"
+	"github.com/bearded-giant/cellar/helpers"
 	"github.com/bearded-giant/cellar/internal/tui/commands"
 	"github.com/bearded-giant/cellar/internal/tui/types"
 )
@@ -201,19 +202,16 @@ func (m Model) confirmDisconnect() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// disconnectBrowse closes the live tunnel (which severs the driver pool's
-// transport — the Driver interface has no Close) and returns to the list.
-// ponytail: pool object lingers until GC; add Driver.Close() when a real
-// disconnect/reconnect leak shows up.
+// disconnectBrowse tears the session down and returns to the list. The driver
+// and tunnel close off the UI goroutine: sql.DB.Close waits for in-flight
+// queries, which the cancel below is still unwinding.
 func (m Model) disconnectBrowse() (tea.Model, tea.Cmd) {
-	m.PersistQueryState() // backstop; autosave-on-run covers the common path
-	if m.ActiveTunnel != nil {
-		_ = m.ActiveTunnel.Close()
-		m.ActiveTunnel = nil
-	}
+	m.PersistQueryState()         // backstop; autosave-on-run covers the common path
+	commands.CancelRunningQuery() // orphaned results would panic the reset editor
+	closeCmd := closeSession(m.ActiveDriver, m.ActiveTunnel)
+	m.ActiveTunnel = nil
 	m.ActiveDriver = nil
 	m.CurrentConn = nil
-	commands.CancelRunningQuery() // orphaned results would panic the reset editor
 	m.QueryRunning = false
 	m.closePeek() // else a reconnect would float a stale cell
 	m.closeInspector()
@@ -224,7 +222,24 @@ func (m Model) disconnectBrowse() (tea.Model, tea.Cmd) {
 	m.Focus = types.FocusTree
 	m.Screen = types.ScreenConnections
 	m.StatusMsg = "Disconnected"
-	return m, nil
+	return m, closeCmd
+}
+
+// closeSession closes the driver before the tunnel that carries it, so the
+// server sees a clean termination.
+func closeSession(driver drivers.Driver, tunnel *helpers.Tunnel) tea.Cmd {
+	if driver == nil && tunnel == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		if driver != nil {
+			_ = driver.Close()
+		}
+		if tunnel != nil {
+			_ = tunnel.Close()
+		}
+		return nil
+	}
 }
 
 func (m Model) handleDatabasesLoadedMsg(msg types.DatabasesLoadedMsg) (tea.Model, tea.Cmd) {

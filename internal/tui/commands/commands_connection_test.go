@@ -36,6 +36,13 @@ type stubDriver struct {
 	views   map[string][]string
 	viewDef string
 	ddl     string
+
+	closed int
+}
+
+func (s *stubDriver) Close() error {
+	s.closed++
+	return nil
 }
 
 func (s *stubDriver) Connect(urlstr string) error {
@@ -126,6 +133,22 @@ func TestConnect_StubDriverErrorPropagates(t *testing.T) {
 	connected := msg.(types.ConnectedMsg)
 	if connected.Err != errStub {
 		t.Errorf("Err = %v, want errStub", connected.Err)
+	}
+	if stub.closed != 1 {
+		t.Errorf("a failed connect must close the driver, closed = %d", stub.closed)
+	}
+}
+
+func TestTestConnection_ClosesDriver(t *testing.T) {
+	stub := &stubDriver{}
+	c := &Commands{DriverFor: func(string) drivers.Driver { return stub }}
+
+	msg := c.TestConnection(models.Connection{URL: "mysql://h/db", Provider: drivers.DriverMySQL})()
+	if res := msg.(types.TestResultMsg); !res.Success {
+		t.Fatalf("test connection failed: %v", res.Err)
+	}
+	if stub.closed != 1 {
+		t.Errorf("test connection must not leave the pool open, closed = %d", stub.closed)
 	}
 }
 

@@ -152,6 +152,7 @@ func (c *Commands) Connect(conn models.Connection) tea.Cmd {
 		}
 
 		if err := driver.Connect(url); err != nil {
+			_ = driver.Close()
 			if tunnel != nil {
 				_ = tunnel.Close()
 			}
@@ -184,7 +185,9 @@ func (c *Commands) TestConnection(conn models.Connection) tea.Cmd {
 			}
 		}
 
-		if err := driver.TestConnection(url); err != nil {
+		err = driver.TestConnection(url)
+		_ = driver.Close()
+		if err != nil {
 			return types.TestResultMsg{Err: err}
 		}
 		return types.TestResultMsg{Success: true, Latency: time.Since(start)}

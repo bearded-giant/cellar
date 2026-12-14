@@ -46,6 +46,13 @@ func (db *SQLite) Connect(urlstr string) (err error) {
 	return nil
 }
 
+func (db *SQLite) Close() error {
+	if db.Connection == nil {
+		return nil
+	}
+	return db.Connection.Close()
+}
+
 func (db *SQLite) GetDatabases() ([]string, error) {
 	var databases []string
 

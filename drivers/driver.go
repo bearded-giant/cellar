@@ -9,6 +9,9 @@ import (
 type Driver interface {
 	Connect(urlstr string) error
 	TestConnection(urlstr string) error
+	// Close releases every server connection the driver holds; safe to call on
+	// a driver that never connected.
+	Close() error
 	GetDatabases() ([]string, error)
 	GetTables(database string) (map[string][]string, error)
 	GetTableColumns(database, table string) ([][]string, error)

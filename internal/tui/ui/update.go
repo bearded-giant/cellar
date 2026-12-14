@@ -308,9 +308,7 @@ func (m Model) handleConnectedMsg(msg types.ConnectedMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.ConnectionError = ""
-	if m.ActiveTunnel != nil {
-		_ = m.ActiveTunnel.Close()
-	}
+	closePrev := closeSession(m.ActiveDriver, m.ActiveTunnel)
 	m.ActiveTunnel = msg.Tunnel
 	m.ActiveDriver = msg.Driver
 	stored := msg.Connection
@@ -326,6 +324,7 @@ func (m Model) handleConnectedMsg(msg types.ConnectedMsg) (tea.Model, tea.Cmd) {
 	m.Focus = types.FocusTree
 	m.StatusMsg = "Connected — " + msg.Connection.Name
 	return m, tea.Batch(
+		closePrev,
 		m.Cmds.LoadDatabases(msg.Driver),
 		m.Cmds.LoadQueryState(msg.Connection.Name),
 	)

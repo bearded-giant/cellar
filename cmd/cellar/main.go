@@ -130,6 +130,10 @@ func main() {
 	}
 	if fm, ok := finalModel.(ui.Model); ok {
 		fm.PersistQueryState() // quit backstop for the in-flight scratch SQL
+		commands.CancelRunningQuery()
+		if fm.ActiveDriver != nil {
+			_ = fm.ActiveDriver.Close()
+		}
 		if fm.ActiveTunnel != nil {
 			_ = fm.ActiveTunnel.Close()
 		}

@@ -47,6 +47,13 @@ func (db *MySQL) Connect(urlstr string) (err error) {
 	return nil
 }
 
+func (db *MySQL) Close() error {
+	if db.Connection == nil {
+		return nil
+	}
+	return db.Connection.Close()
+}
+
 func (db *MySQL) GetDatabases() ([]string, error) {
 	var databases []string
 
