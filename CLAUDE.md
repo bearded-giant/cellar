@@ -14,7 +14,7 @@ Go 1.25+. Everything runs through the Makefile or `go` directly.
 - Install: `make install` (→ `~/.local/bin`, tagged version) / `make install-dev` (dev-`<sha>` marker). `PREFIX=/somewhere make install` to relocate.
 - Test all: `make test` (`go test ./...`) — race: `make race`
 - Single package: `go test ./drivers` — single test: `go test ./drivers -run TestIsQueryMutation`
-- Postgres integration tests (skipped unless set): `CELLAR_PG_URL='postgres://user@127.0.0.1:5432/postgres?sslmode=require' go test ./drivers ./helpers -run Integration`. The role needs CREATEDB and pg_signal_backend. Run them after any change to `drivers/postgres.go` or the SSH dialer; sqlmock cannot see catalog-query or session bugs.
+- Postgres integration tests: `make test-pg` (`scripts/test-postgres.sh [-i image] [-r pattern]`) starts a throwaway TLS-only server in Docker and runs them. They are skipped in `go test ./...` unless `CELLAR_PG_URL` points at a server whose role has CREATEDB and pg_signal_backend. Run them after any change to `drivers/postgres.go` or the SSH dialer; sqlmock cannot see catalog-query or session bugs.
 - Vet: `make vet`. Lint (CI gate): `golangci-lint run` — config in `.golangci.yml` (safe variant + gosec/sqlclosecheck/rowserrcheck). No lint make target; run the binary directly.
 - CI (`.github/workflows/ci.yml`) runs golangci-lint, `go test ./...`, `go build ./...` on PRs. Releases fire on pushed `vX.Y.Z` tags via goreleaser.
 

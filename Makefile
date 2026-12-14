@@ -10,7 +10,7 @@ DEV_VERSION := dev-$(COMMIT)
 LDFLAGS     := -ldflags "-X main.version=$(VERSION)"
 DEV_LDFLAGS := -ldflags "-X main.version=$(DEV_VERSION)"
 
-.PHONY: build install install-dev uninstall version test race vet tidy clean run help
+.PHONY: build install install-dev uninstall version test test-pg race vet tidy clean run help
 
 ## build: build cellar (tagged version) to ./cellar
 build:
@@ -43,6 +43,10 @@ version:
 ## test: run tests
 test:
 	go test ./...
+
+## test-pg: run the Postgres integration tests against a throwaway Docker server
+test-pg:
+	./scripts/test-postgres.sh
 
 ## race: run tests with the race detector
 race:
