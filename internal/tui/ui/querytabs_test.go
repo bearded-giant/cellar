@@ -403,3 +403,48 @@ func TestQueryTabs_CursorSurvivesLeaveAndReopen(t *testing.T) {
 		t.Errorf("reopen cursor = %d,%d, want 2,1", m.EditorArea.row, m.EditorArea.col)
 	}
 }
+
+func TestCloseQueryTab_PendingSaveFollowsItsTab(t *testing.T) {
+	m := newTestModel()
+	m.QueryTabs = []queryTab{{Name: "untitled", Content: "a"}, {Name: "untitled", Content: "b"}, {Name: "untitled", Content: "c"}}
+
+	// save requested on tab 2, then tab 0 closes before the write lands
+	m.loadQueryTab(0)
+	m.SavePendingTab = 2
+	res, _ := m.closeQueryTab()
+	m = res.(Model)
+	res, _ = m.handleSavedQuerySavedMsg(types.SavedQuerySavedMsg{Name: "report", Query: "c"})
+	m = res.(Model)
+	if m.QueryTabs[1].SavedName != "report" || m.QueryTabs[0].SavedName != "" {
+		t.Errorf("save bound to the wrong tab: %+v", m.QueryTabs)
+	}
+
+	// save requested on the tab that then closes: it must bind nothing
+	m = newTestModel()
+	m.QueryTabs = []queryTab{{Name: "untitled", Content: "a"}, {Name: "untitled", Content: "b"}}
+	m.loadQueryTab(0)
+	m.SavePendingTab = 0
+	res, _ = m.closeQueryTab()
+	m = res.(Model)
+	res, _ = m.handleSavedQuerySavedMsg(types.SavedQuerySavedMsg{Name: "report", Query: "a"})
+	m = res.(Model)
+	if m.QueryTabs[0].SavedName != "" || m.SavedName != "" {
+		t.Errorf("a save from a closed tab bound to its neighbour: %+v live=%q", m.QueryTabs, m.SavedName)
+	}
+}
+
+func TestOpenQueryInEditor_InPlaceLoadDropsTheOldTabName(t *testing.T) {
+	m := newTestModel()
+	m.QueryTabs = []queryTab{{Name: "users_report", Content: "select 1", SavedName: "users_report", SavedBaseline: "select 1", Row: 3, Col: 4}}
+	m.loadQueryTab(0)
+
+	// clean bound buffer, so a history entry replaces it in place
+	res, _ := m.openQueryInEditor("select 2", "", "")
+	m = res.(Model)
+	if len(m.QueryTabs) != 1 {
+		t.Fatalf("expected an in-place load, have %d tabs", len(m.QueryTabs))
+	}
+	if got := m.queryTabLabel(0); got != "untitled" {
+		t.Errorf("tab label = %q, an unbound history entry must not keep the old saved name", got)
+	}
+}

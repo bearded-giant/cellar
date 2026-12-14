@@ -107,7 +107,15 @@ func (m Model) closeQueryTab() (tea.Model, tea.Cmd) {
 	if len(m.QueryTabs) <= 1 {
 		return m, nil
 	}
-	m.QueryTabs = append(m.QueryTabs[:m.QueryTabActive], m.QueryTabs[m.QueryTabActive+1:]...)
+	closed := m.QueryTabActive
+	m.QueryTabs = append(m.QueryTabs[:closed], m.QueryTabs[closed+1:]...)
+	// an in-flight save is pinned by index: keep it on its tab, or drop it with the tab
+	switch {
+	case m.SavePendingTab == closed:
+		m.SavePendingTab = -1
+	case m.SavePendingTab > closed:
+		m.SavePendingTab--
+	}
 	if m.QueryTabActive >= len(m.QueryTabs) {
 		m.QueryTabActive = len(m.QueryTabs) - 1
 	}
@@ -182,6 +190,10 @@ func (m Model) openQueryInEditor(content, savedName, baseline string) (tea.Model
 		m.syncActiveQueryTab()
 		m.QueryTabs = append(m.QueryTabs, queryTab{Name: "untitled"})
 		m.QueryTabActive = len(m.QueryTabs) - 1
+	} else {
+		// replaced in place: the slot's name and cursor belonged to the old content
+		m.QueryTabs[m.QueryTabActive].Name = "untitled"
+		m.QueryTabs[m.QueryTabActive].Row, m.QueryTabs[m.QueryTabActive].Col = 0, 0
 	}
 	m.EditorContent = content
 	m.SavedName = savedName
