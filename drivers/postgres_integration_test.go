@@ -118,7 +118,7 @@ func TestPostgresIntegration_CancelKeepsSession(t *testing.T) {
 	start := time.Now()
 	_, _, err := pg.ExecuteQuery(ctx, "SELECT pg_sleep(30)", 0)
 	if err == nil {
-		t.Fatal("a cancelled query must return an error")
+		t.Fatal("a canceled query must return an error")
 	}
 	if elapsed := time.Since(start); elapsed > 4*time.Second {
 		t.Errorf("cancel took %v, the server kept running the query", elapsed)

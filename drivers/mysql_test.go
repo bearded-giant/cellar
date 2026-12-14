@@ -1086,12 +1086,12 @@ func TestMySQL_formatTableName(t *testing.T) {
 }
 
 func TestWithDefaultParam(t *testing.T) {
-	cases := map[string]string{
-		"mysql://u:p@h:3306/db":           "mysql://u:p@h:3306/db?timeout=10s",
-		"mysql://u:p@h/db?parseTime=true": "mysql://u:p@h/db?parseTime=true&timeout=10s",
-		"mysql://u:p@h/db?timeout=3s":     "mysql://u:p@h/db?timeout=3s",
-		"mysql://u:p%40ss@h/db":           "mysql://u:p%40ss@h/db?timeout=10s",
-		"not a url":                       "not a url",
+	cases := map[string]string{ // #nosec G101 -- placeholder urls
+		"mysql://u@h:3306/db":           "mysql://u@h:3306/db?timeout=10s",
+		"mysql://u@h/db?parseTime=true": "mysql://u@h/db?parseTime=true&timeout=10s",
+		"mysql://u@h/db?timeout=3s":     "mysql://u@h/db?timeout=3s",
+		"mysql://u:p%40ss@h/db":         "mysql://u:p%40ss@h/db?timeout=10s",
+		"not a url":                     "not a url",
 	}
 	for in, want := range cases {
 		if got := withDefaultParam(in, "timeout", "10s"); got != want {
@@ -1104,7 +1104,7 @@ func TestMySQL_ConnectTimesOut(t *testing.T) {
 	db := &MySQL{}
 	done := make(chan error, 1)
 	// 192.0.2.0/24 is reserved for documentation and never routes
-	go func() { done <- db.Connect("mysql://u:p@192.0.2.1:3306/db?timeout=1s") }()
+	go func() { done <- db.Connect("mysql://u@192.0.2.1:3306/db?timeout=1s") }()
 
 	select {
 	case err := <-done:

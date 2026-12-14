@@ -16,11 +16,11 @@ import (
 // so an expand/table-load in one tab is visible in all; grid + DML state is
 // per-tab.
 
-// tabMsg carries a table-load result back to the tab that asked for it, which
-// by then may be a background tab or gone.
+// the tab that asked may be in the background or gone by the time its result lands
 type tabMsg struct {
-	id  int
-	nav bool // primary/foreign-key metadata (matched on NavID) vs a page of rows (LoadID)
+	id int
+	// matched on NavID (key metadata) rather than LoadID (a page of rows)
+	nav bool
 	msg tea.Msg
 }
 
@@ -41,9 +41,7 @@ func (b browseState) wants(msg tabMsg) bool {
 	return b.LoadID == msg.id
 }
 
-// loadTableCmd fetches the active tab's current page; withMeta also loads the
-// table's primary and foreign keys (a newly opened table). Each result is
-// tagged, so a tab switch or a newer load cannot misroute it.
+// results are tagged so a tab switch or a newer load cannot misroute them
 func (m *Model) loadTableCmd(withMeta bool) tea.Cmd {
 	m.loadSeq++
 	id := m.loadSeq
@@ -62,9 +60,7 @@ func (m *Model) loadTableCmd(withMeta bool) tea.Cmd {
 	)
 }
 
-// handleTabMsg delivers a tagged result to its tab: the live mirror when that
-// tab is active, its snapshot otherwise. A result no tab is waiting for
-// (superseded by a newer load, or the tab closed) is dropped.
+// a result no tab is waiting for (superseded, or its tab closed) is dropped
 func (m Model) handleTabMsg(msg tabMsg) (tea.Model, tea.Cmd) {
 	if m.Browse.wants(msg) {
 		return m.Update(msg.msg)
@@ -79,7 +75,8 @@ func (m Model) handleTabMsg(msg tabMsg) (tea.Model, tea.Cmd) {
 		nm := next.(Model)
 		nm.Tabs[i] = nm.Browse
 		nm.Browse = active
-		nm.StatusMsg = status // a background load must not rewrite the active tab's status line
+		// a background load must not rewrite the active tab's status line
+		nm.StatusMsg = status
 		return nm, cmd
 	}
 	return m, nil

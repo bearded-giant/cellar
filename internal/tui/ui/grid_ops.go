@@ -22,8 +22,9 @@ func (m Model) cycleSort() (tea.Model, tea.Cmd) {
 	if m.Browse.Table == "" || len(m.Browse.Columns) == 0 {
 		return m, nil
 	}
+	// a reload can shrink the column set under the cursor
 	if m.Browse.ColCursor < 0 || m.Browse.ColCursor >= len(m.Browse.Columns) {
-		return m, nil // a reload can shrink the column set under the cursor
+		return m, nil
 	}
 	col := m.quoteIdent(m.Browse.Columns[m.Browse.ColCursor])
 	switch m.Browse.Sort {

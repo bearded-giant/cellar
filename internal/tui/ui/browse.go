@@ -46,7 +46,7 @@ type browseState struct {
 	Columns []string
 	Rows    [][]string // data rows only (header stripped off)
 	Total   int
-	// TotalApprox: Total is an estimate, so paging trusts a full page over it.
+	// an estimate, so paging trusts a full page over it
 	TotalApprox bool
 	Offset      int
 	Limit       int
@@ -55,8 +55,7 @@ type browseState struct {
 
 	GridErr     string
 	GridLoading bool
-	// LoadID / NavID tag the newest page load and table open this tab started;
-	// results carrying an older tag are stale (see tabMsg).
+	// tags of the newest page load and table open; results carrying an older tag are stale
 	LoadID int
 	NavID  int
 
@@ -208,13 +207,11 @@ func (m Model) confirmDisconnect() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// disconnectBrowse tears the session down and returns to the list. The driver
-// and tunnel close off the UI goroutine: sql.DB.Close waits for in-flight
-// queries, which the cancel below is still unwinding.
+// driver and tunnel close off the ui goroutine: sql.DB.Close waits for in-flight queries
 func (m Model) disconnectBrowse() (tea.Model, tea.Cmd) {
 	m.PersistQueryState()         // backstop; autosave-on-run covers the common path
 	commands.CancelRunningQuery() // orphaned results would panic the reset editor
-	m.Cmds.NewSession()           // results still in flight belong to this session
+	m.Cmds.NewSession()
 	closeCmd := closeSession(m.ActiveDriver, m.ActiveTunnel)
 	m.ActiveTunnel = nil
 	m.ActiveDriver = nil
@@ -232,8 +229,7 @@ func (m Model) disconnectBrowse() (tea.Model, tea.Cmd) {
 	return m, closeCmd
 }
 
-// closeSession closes the driver before the tunnel that carries it, so the
-// server sees a clean termination.
+// driver first, so the server sees a clean termination before the tunnel goes
 func closeSession(driver drivers.Driver, tunnel *helpers.Tunnel) tea.Cmd {
 	if driver == nil && tunnel == nil {
 		return nil

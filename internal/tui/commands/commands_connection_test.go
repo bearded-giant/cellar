@@ -369,17 +369,17 @@ func TestScopedCommandDropsResultAfterNewSession(t *testing.T) {
 	}
 }
 
-func TestConnect_CancelledAttemptClosesWhatItOpened(t *testing.T) {
+func TestConnect_CanceledAttemptClosesWhatItOpened(t *testing.T) {
 	stub := &stubDriver{}
 	c := &Commands{DriverFor: func(string) drivers.Driver { return stub }}
 
 	cmd := c.Connect(models.Connection{URL: "postgres://h/db", Provider: drivers.DriverPostgres})
 	c.NewSession() // esc while connecting
 	if msg := cmd(); msg != nil {
-		t.Errorf("a cancelled connect must not report in, got %T", msg)
+		t.Errorf("a canceled connect must not report in, got %T", msg)
 	}
 	if stub.closed != 1 {
-		t.Errorf("a cancelled connect must close its driver, closed = %d", stub.closed)
+		t.Errorf("a canceled connect must close its driver, closed = %d", stub.closed)
 	}
 }
 
@@ -394,7 +394,7 @@ func TestConnect_VaultURLDecidesTheProvider(t *testing.T) {
 	// saved as mysql (or left blank) before the vault URL was known
 	for _, saved := range []string{drivers.DriverMySQL, ""} {
 		asked = nil
-		conn := models.Connection{Name: "vaulted", Provider: saved, VaultCommand: "echo postgres://vault:creds@h:5432/db"}
+		conn := models.Connection{Name: "vaulted", Provider: saved, VaultCommand: "echo postgres://vault@h:5432/db"}
 		if err := c.Connect(conn)().(types.ConnectedMsg).Err; err != nil {
 			t.Fatalf("saved provider %q: %v", saved, err)
 		}

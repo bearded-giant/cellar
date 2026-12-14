@@ -3,6 +3,7 @@ package backup
 import (
 	"archive/tar"
 	"compress/gzip"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,9 +161,11 @@ func writeArchive(t *testing.T, entries map[string]int64) string {
 			t.Fatal(err)
 		}
 	}
-	tw.Close()
-	gz.Close()
-	f.Close()
+	for _, c := range []io.Closer{tw, gz, f} {
+		if err := c.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return path
 }
 

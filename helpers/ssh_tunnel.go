@@ -27,7 +27,7 @@ const (
 	defaultTunnelLoopback = "127.0.0.1"
 )
 
-// Keepalive pacing. Vars so tests can shorten them.
+// vars so tests can shorten them
 var (
 	sshKeepAliveInterval = 30 * time.Second
 	sshKeepAliveTimeout  = 10 * time.Second
@@ -380,9 +380,7 @@ func buildHostKeyCallback() (ssh.HostKeyCallback, error) {
 	return cb, nil
 }
 
-// Tunnel carries database connections through an SSH bastion. It either
-// forwards a loopback listener to one remote address (drivers that can only
-// dial a URL) or hands out connections directly through DialContext.
+// Tunnel carries database connections through an SSH bastion: a loopback forward, or direct dials through DialContext.
 type Tunnel struct {
 	listener   net.Listener // nil for an in-process dialer
 	cfg        *SSHConfig   // kept to redial a dropped bastion session
@@ -451,8 +449,7 @@ func (t *Tunnel) client() *ssh.Client {
 	return t.sshClient
 }
 
-// sshAlive probes the session with a keepalive request, bounded so a
-// half-dead TCP connection cannot stall the caller.
+// bounded so a half-dead tcp connection cannot stall the caller
 func sshAlive(client *ssh.Client) bool {
 	done := make(chan error, 1)
 	go func() {
@@ -467,8 +464,7 @@ func sshAlive(client *ssh.Client) bool {
 	}
 }
 
-// DialContext opens a connection to addr through the bastion. A session that
-// died quietly (idle NAT timeout, laptop sleep) is redialed once.
+// a session that died quietly (idle nat timeout, laptop sleep) is redialed once
 func (t *Tunnel) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	client := t.client()
 	if client == nil {
@@ -485,7 +481,7 @@ func (t *Tunnel) DialContext(ctx context.Context, network, addr string) (net.Con
 	return client.DialContext(ctx, network, addr)
 }
 
-// redial replaces a dead SSH session. Concurrent callers share one redial.
+// concurrent callers share one redial
 func (t *Tunnel) redial(dead *ssh.Client) (*ssh.Client, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -507,8 +503,7 @@ func (t *Tunnel) redial(dead *ssh.Client) (*ssh.Client, error) {
 	return client, nil
 }
 
-// keepAlive closes a session that stops answering, so connections riding it
-// fail fast instead of hanging; the next dial then redials.
+// closing a silent session makes connections riding it fail fast; the next dial redials
 func (t *Tunnel) keepAlive(ctx context.Context) {
 	defer t.wg.Done()
 	ticker := time.NewTicker(sshKeepAliveInterval)
@@ -588,9 +583,7 @@ func (t *Tunnel) handleConn(ctx context.Context, local net.Conn) {
 	}
 }
 
-// OpenSSHDialer dials the bastion and returns a Tunnel whose DialContext
-// reaches any address through it. No local port is opened, and callers keep
-// the real hostname, so TLS verification and SNI work as on a direct dial.
+// no local port is opened, and callers keep the real hostname for tls and sni
 func OpenSSHDialer(ctx context.Context, cfg *SSHConfig) (*Tunnel, error) {
 	if cfg == nil {
 		return nil, errors.New("SSH configuration is missing")

@@ -114,7 +114,7 @@ func (l *sqlLexer) readComment() Token {
 	return Token{Type: Comment, Start: start, End: l.pos}
 }
 
-// shortcut: nests like postgres; mysql ends at the first */, add a dialect flag if that bites
+// nests like postgres; mysql would end at the first */
 func (l *sqlLexer) readBlockComment() Token {
 	start := l.pos
 	l.pos += 2 // skip /*
@@ -134,8 +134,7 @@ func (l *sqlLexer) readBlockComment() Token {
 	return Token{Type: Comment, Start: start, End: l.pos}
 }
 
-// dollarTagLen is the rune length of a postgres dollar-quote opener ($$ or
-// $tag$) at the cursor, or 0 when the $ starts something else ($1).
+// 0 when the $ starts something other than a dollar quote ($1)
 func (l *sqlLexer) dollarTagLen() int {
 	// a $ glued to an identifier is part of it (a$b$c), never an opener
 	if l.pos > 0 {
@@ -170,8 +169,7 @@ func (l *sqlLexer) readDollarQuoted() Token {
 	return Token{Type: String, Start: start, End: l.pos}
 }
 
-// afterEscapePrefix reports whether the quote at the cursor opens a postgres
-// E'...' string, the only kind where a backslash escapes the quote.
+// postgres E'...' is the only string where a backslash escapes the quote
 func (l *sqlLexer) afterEscapePrefix() bool {
 	if l.pos < 1 || (l.input[l.pos-1] != 'e' && l.input[l.pos-1] != 'E') {
 		return false

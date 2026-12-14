@@ -17,8 +17,7 @@ var readOnlyBlockedKeywords = []string{
 	"READ WRITE", "DEFAULT_TRANSACTION_READ_ONLY", "TRANSACTION_READ_ONLY", "SET_CONFIG",
 }
 
-// blocked only as the statement's verb: as bare words they are also ordinary
-// column names (load, lock, copy) or functions (replace)
+// verb-only: as bare words these are ordinary column names (load, lock, copy) or functions (replace)
 var readOnlyBlockedVerbs = []string{
 	"REPLACE", "DO", "CALL", "COPY", "VACUUM", "REINDEX", "CLUSTER", "REFRESH",
 	"COMMENT", "LOCK", "LOAD", "IMPORT", "REASSIGN", "SECURITY LABEL",
@@ -47,8 +46,6 @@ var (
 	readOnlyAllowedPattern = keywordPattern(`^`, readOnlyAllowedKeywords)
 )
 
-// keywordPattern matches any of the (upper-case) keywords on word boundaries,
-// with flexible whitespace between the words of a multi-word keyword.
 func keywordPattern(anchor string, keywords []string) *regexp.Regexp {
 	alternatives := make([]string, len(keywords))
 	for i, k := range keywords {
@@ -62,16 +59,12 @@ func keywordPattern(anchor string, keywords []string) *regexp.Regexp {
 // strings/comments) — a prefix check alone misses WITH-wrapped DML like
 // "WITH d AS (DELETE ...) SELECT ..." and "EXPLAIN ANALYZE DELETE ...",
 // which drivers execute for real.
-//
-// This is a guard against accidents, not a security boundary: a function call
-// can still write. Postgres connections add default_transaction_read_only on
-// the server; a read-only role is what actually stops a determined user.
+// A guard against accidents, not a security boundary: a function call can still write.
 func IsQueryMutation(query string) bool {
 	upperQuery := strings.TrimSpace(strings.ToUpper(query))
 	upperQuery = sqlLineComment.ReplaceAllString(upperQuery, "")
 	upperQuery = sqlBlockComment.ReplaceAllString(upperQuery, "")
-	// E'' first: its backslash-escaped quote would end a plain literal early
-	// and leave the rest of the statement looking like string contents
+	// E'' first: its backslash-escaped quote would end a plain literal early and hide the rest
 	upperQuery = sqlEscapeString.ReplaceAllString(upperQuery, "''")
 	upperQuery = sqlSingleQuoted.ReplaceAllString(upperQuery, "''")
 	upperQuery = sqlDoubleQuoted.ReplaceAllString(upperQuery, `""`)

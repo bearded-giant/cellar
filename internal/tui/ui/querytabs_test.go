@@ -429,7 +429,7 @@ func TestCloseQueryTab_PendingSaveFollowsItsTab(t *testing.T) {
 	res, _ = m.handleSavedQuerySavedMsg(types.SavedQuerySavedMsg{Name: "report", Query: "a"})
 	m = res.(Model)
 	if m.QueryTabs[0].SavedName != "" || m.SavedName != "" {
-		t.Errorf("a save from a closed tab bound to its neighbour: %+v live=%q", m.QueryTabs, m.SavedName)
+		t.Errorf("a save from a closed tab bound to its neighbor: %+v live=%q", m.QueryTabs, m.SavedName)
 	}
 }
 

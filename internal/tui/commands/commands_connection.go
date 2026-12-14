@@ -53,12 +53,11 @@ func resolveVaultURL(ctx context.Context, conn models.Connection) (string, error
 	return url, nil
 }
 
-// splitCommand splits a command line on whitespace, keeping single- and
-// double-quoted runs together (quotes are dropped, nothing else is interpreted).
+// quotes group arguments and are dropped; nothing else is interpreted
 func splitCommand(line string) []string {
 	var (
 		parts   []string
-		current strings.Builder
+		current []rune
 		quote   rune
 		open    bool
 	)
@@ -68,30 +67,27 @@ func splitCommand(line string) []string {
 			if r == quote {
 				quote = 0
 			} else {
-				current.WriteRune(r)
+				current = append(current, r)
 			}
 		case r == '\'' || r == '"':
 			quote, open = r, true
 		case r == ' ' || r == '\t' || r == '\n':
 			if open {
-				parts = append(parts, current.String())
-				current.Reset()
-				open = false
+				parts = append(parts, string(current))
+				current, open = nil, false
 			}
 		default:
-			current.WriteRune(r)
+			current = append(current, r)
 			open = true
 		}
 	}
 	if open {
-		parts = append(parts, current.String())
+		parts = append(parts, string(current))
 	}
 	return parts
 }
 
-// resolveTarget works out what to dial: the URL (through the vault command
-// when one is set) and the driver for it. A vault-resolved URL decides the
-// provider, because the saved one was chosen before the URL was known.
+// a vault-resolved url decides the provider: the saved one was chosen before the url was known
 func (c *Commands) resolveTarget(ctx context.Context, conn models.Connection) (url, provider string, driver drivers.Driver, err error) {
 	url, err = resolveVaultURL(ctx, conn)
 	if err != nil {
@@ -213,8 +209,7 @@ func (c *Commands) Connect(conn models.Connection) tea.Cmd {
 			err = driver.Connect(url)
 		}
 
-		// cancelled or superseded while dialing: nobody is waiting for this
-		// connection, so it must not outlive the attempt
+		// canceled or superseded while dialing: nobody is waiting, so it must not outlive the attempt
 		stale := c.session.Load() != gen
 		if err != nil || stale {
 			_ = driver.Close()
@@ -281,11 +276,7 @@ func (c *Commands) TestSSH(conn models.Connection) tea.Cmd {
 	}
 }
 
-// openDial opens the SSH tunnel when the connection uses one (never for
-// SQLite, which has no network host) and returns the URL the driver should
-// dial plus the tunnel the caller must Close. A driver that can dial through
-// the SSH client gets the URL unchanged and a dial function; the others get a
-// URL rewritten to a loopback port forward.
+// a driver that can dial through the ssh client keeps its url; the others get one rewritten to a loopback forward
 func (c *Commands) openDial(ctx context.Context, conn models.Connection, url, provider string, driver drivers.Driver) (string, *helpers.Tunnel, error) {
 	if !conn.UseSSH || provider == drivers.DriverSqlite {
 		return url, nil, nil

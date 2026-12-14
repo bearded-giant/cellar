@@ -30,13 +30,10 @@ type Postgres struct {
 	CurrentDatabase string
 	Urlstr          string
 
-	// cfg is the parsed config every pool derives from, so TLS settings and URL
-	// params reach the other databases too. nil when Connection was injected.
-	cfg *pgx.ConnConfig
-	// readOnly makes every connection default to read-only transactions
+	// shared by every pool so tls settings and url params reach the other databases; nil when Connection was injected
+	cfg      *pgx.ConnConfig
 	readOnly bool
-	// dial, when set, carries every connection (an SSH bastion)
-	dial pgconn.DialFunc
+	dial     pgconn.DialFunc
 
 	mu          sync.Mutex
 	pools       map[string]*sql.DB
@@ -50,24 +47,18 @@ const (
 	pgConnectTimeout = 10 * time.Second
 	pgMaxConns       = 5
 	pgMaxIdleTime    = 5 * time.Minute
-	// a session idle this long is pinged before reuse: servers, NATs and
-	// scale-to-zero hosts drop idle connections without telling the client
-	pgSessionIdleCheck = 5 * time.Second
-	// how long the server gets to acknowledge a cancel before the connection is abandoned
-	pgCancelGrace = 5 * time.Second
-	// unfiltered tables at least this large report an estimated row count
+	// servers, nats and scale-to-zero hosts drop idle connections silently, so an idle session is pinged before reuse
+	pgSessionIdleCheck       = 5 * time.Second
+	pgCancelGrace            = 5 * time.Second
 	pgCountEstimateThreshold = 1_000_000
 )
 
-// ErrTransactionLost is returned when the editor's connection dropped while a
-// transaction was open: the server rolled it back, so the statement is not run.
 var ErrTransactionLost = errors.New("connection lost: the open transaction was rolled back, statement not run")
 
 func (db *Postgres) TestConnection(urlstr string) error {
 	return db.Connect(urlstr)
 }
 
-// newPostgresConfig parses a connection URL and applies cellar's defaults.
 func newPostgresConfig(urlstr string) (*pgx.ConnConfig, error) {
 	// pgx only knows postgres:// and postgresql://; keep the pg:// and pgsql:// aliases working
 	if u, err := url.Parse(urlstr); err == nil && (u.Scheme == "pg" || u.Scheme == "pgsql") {
@@ -84,11 +75,9 @@ func newPostgresConfig(urlstr string) (*pgx.ConnConfig, error) {
 	if _, ok := cfg.RuntimeParams["application_name"]; !ok {
 		cfg.RuntimeParams["application_name"] = "cellar"
 	}
-	// no server-side prepared statements: they break under transaction poolers
-	// and go stale when the schema changes mid-session
+	// no server-side prepared statements: they break under transaction poolers and go stale on schema changes
 	cfg.DefaultQueryExecMode = pgx.QueryExecModeExec
-	// a cancelled context cancels the query on the server and keeps the
-	// connection, so esc does not cost the editor its session
+	// cancel on the server and keep the connection, so esc does not cost the editor its session
 	cfg.BuildContextWatcherHandler = func(pc *pgconn.PgConn) ctxwatch.Handler {
 		return &pgconn.CancelRequestContextWatcherHandler{Conn: pc, DeadlineDelay: pgCancelGrace}
 	}
@@ -129,21 +118,18 @@ func (db *Postgres) Connect(urlstr string) error {
 	return nil
 }
 
-// configFor is the connect-time config pointed at another database: TLS
-// settings, runtime params and timeouts carry over unchanged.
 func (db *Postgres) configFor(database string) *pgx.ConnConfig {
 	cfg := db.cfg.Copy()
 	cfg.Database = database
 	return cfg
 }
 
-// SetDialFunc must be called before Connect.
+// must be called before Connect
 func (db *Postgres) SetDialFunc(dial func(ctx context.Context, network, addr string) (net.Conn, error)) {
 	db.dial = dial
 }
 
-// SetReadOnly must be called before Connect. The server then refuses writes
-// on every connection the driver opens, behind the client-side keyword check.
+// must be called before Connect
 func (db *Postgres) SetReadOnly(readOnly bool) {
 	db.readOnly = readOnly
 }
@@ -151,8 +137,7 @@ func (db *Postgres) SetReadOnly(readOnly bool) {
 func (db *Postgres) open(cfg *pgx.ConnConfig) *sql.DB {
 	var opts []stdlib.OptionOpenDB
 	if db.readOnly {
-		// set after connecting, not as a startup parameter: poolers reject
-		// startup parameters they do not know
+		// set after connecting: poolers reject startup parameters they do not know
 		opts = append(opts, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
 			_, err := conn.Exec(ctx, "SET default_transaction_read_only = on")
 			return err
@@ -242,9 +227,7 @@ func (db *Postgres) GetTables(database string) (map[string][]string, error) {
 	return tables, nil
 }
 
-// splitTableRef splits a "schema.table" ref at the first dot, so table names
-// may themselves contain dots.
-// shortcut: a schema name with a dot still mis-splits; pass schema and table separately through Driver to fix
+// splits at the first dot: table names may contain dots, schema names may not
 func splitTableRef(ref string) (schema, table string, err error) {
 	schema, table, ok := strings.Cut(ref, ".")
 	if !ok || schema == "" || table == "" {
@@ -253,7 +236,6 @@ func splitTableRef(ref string) (schema, table string, err error) {
 	return schema, table, nil
 }
 
-// tableConn validates a (database, schema.table) pair and returns the pool for it.
 func (db *Postgres) tableConn(database, ref string) (conn *sql.DB, schema, table string, err error) {
 	if database == "" {
 		return nil, "", "", errors.New("database name is required")
@@ -270,7 +252,6 @@ func (db *Postgres) tableConn(database, ref string) (conn *sql.DB, schema, table
 	return conn, schema, table, nil
 }
 
-// queryStrings runs a catalog query and returns header + rows, NULL as "".
 func queryStrings(conn *sql.DB, query string, args ...any) ([][]string, error) {
 	rows, err := conn.Query(query, args...)
 	if err != nil {
@@ -315,9 +296,7 @@ func (db *Postgres) GetTableColumns(database, table string) ([][]string, error) 
 	return queryStrings(conn, pgColumnsQuery, schema, name)
 }
 
-// one row per constrained column; constraints with no column list (some CHECKs)
-// still get a row. Foreign keys have their own view, and not-null constraints
-// (pg18 catalogs them) would only repeat the columns list.
+// not-null constraints (pg18 catalogs them) would only repeat the columns list
 const pgConstraintsQuery = `SELECT con.conname AS constraint_name, COALESCE(att.attname, '') AS column_name, CASE con.contype WHEN 'p' THEN 'PRIMARY KEY' WHEN 'u' THEN 'UNIQUE' WHEN 'c' THEN 'CHECK' WHEN 'x' THEN 'EXCLUDE' ELSE con.contype::text END AS constraint_type, pg_get_constraintdef(con.oid) AS definition FROM pg_constraint con JOIN pg_class c ON c.oid = con.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord) ON true LEFT JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = k.attnum WHERE con.contype NOT IN ('f', 'n') AND n.nspname = $1 AND c.relname = $2 ORDER BY con.conname, k.ord`
 
 func (db *Postgres) GetConstraints(database, table string) ([][]string, error) {
@@ -338,8 +317,7 @@ func (db *Postgres) GetForeignKeys(database, table string) ([][]string, error) {
 	return queryStrings(conn, pgForeignKeysQuery, schema, name)
 }
 
-// one row per index column in key order; expression columns show their
-// expression. No relkind filter, so partitioned tables and matviews list too.
+// no relkind filter, so partitioned tables and matviews list too
 const pgIndexesQuery = `SELECT i.relname AS index_name, COALESCE(a.attname::text, pg_get_indexdef(ix.indexrelid, k.ord, true)) AS column_name, am.amname AS type, CASE WHEN ix.indisunique THEN 'YES' ELSE 'NO' END AS is_unique FROM pg_index ix JOIN pg_class t ON t.oid = ix.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace JOIN pg_class i ON i.oid = ix.indexrelid JOIN pg_am am ON am.oid = i.relam CROSS JOIN LATERAL generate_series(1, ix.indnatts) AS k(ord) LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ix.indkey[k.ord - 1] AND ix.indkey[k.ord - 1] > 0 WHERE n.nspname = $1 AND t.relname = $2 ORDER BY i.relname, k.ord`
 
 func (db *Postgres) GetIndexes(database, table string) ([][]string, error) {
@@ -360,8 +338,7 @@ func (db *Postgres) GetRecords(ctx context.Context, database, table, where, sort
 		return nil, 0, "", err
 	}
 
-	// LIMIT/OFFSET without an order can repeat or skip rows between pages, so
-	// an unsorted browse follows the primary key when there is one
+	// limit/offset without an order can repeat or skip rows between pages
 	if sort == "" {
 		if pk, pkErr := queryStrings(conn, pgPrimaryKeyQuery, schema, name); pkErr == nil {
 			var cols []string
@@ -423,8 +400,7 @@ func (db *Postgres) GetRecords(ctx context.Context, database, table, where, sort
 	queryString = strings.Replace(queryString, "$1", strconv.Itoa(limit), 1)
 	queryString = strings.Replace(queryString, "$2", strconv.Itoa(offset), 1)
 
-	// an exact count scans the whole table on every page; past the threshold
-	// the planner's estimate stands in, flagged by a negative total
+	// an exact count scans the whole table on every page
 	if where == "" {
 		var estimate int64
 		if err := conn.QueryRowContext(ctx, pgRowEstimateQuery, schema, name).Scan(&estimate); err == nil && estimate >= pgCountEstimateThreshold {
@@ -505,9 +481,7 @@ func (db *Postgres) ExecuteQuery(ctx context.Context, query string, limit int) (
 	return results, total, nil
 }
 
-// sessionConn returns the connection pinned to the SQL editor. BEGIN, SET and
-// temp tables hold across runs there, and a failed transaction cannot poison
-// the pooled metadata queries.
+// one pinned connection: begin/set/temp tables hold across runs, and a failed transaction cannot poison pooled queries
 func (db *Postgres) sessionConn(ctx context.Context) (*sql.Conn, error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
@@ -530,8 +504,6 @@ func (db *Postgres) sessionConn(ctx context.Context) (*sql.Conn, error) {
 	return db.session, nil
 }
 
-// dropSessionLocked discards the pinned connection and reports whether a
-// transaction went down with it.
 func (db *Postgres) dropSessionLocked() (lostTransaction bool) {
 	status := db.txStatus.Swap(0)
 	lostTransaction = status == 'T' || status == 'E'
@@ -542,8 +514,7 @@ func (db *Postgres) dropSessionLocked() (lostTransaction bool) {
 	return lostTransaction
 }
 
-// withSession runs fn on the editor connection, reopening it once when the
-// driver reports it dead before the statement was sent (safe to retry).
+// ErrBadConn means the statement was never sent, so one retry on a fresh session is safe
 func (db *Postgres) withSession(ctx context.Context, fn func(*sql.Conn) error) error {
 	for attempt := 0; ; attempt++ {
 		conn, err := db.sessionConn(ctx)
@@ -576,8 +547,6 @@ func (db *Postgres) recordTxStatus(conn *sql.Conn) {
 	db.txStatus.Store(status)
 }
 
-// TxStatus reports the editor session's transaction state: "" when idle,
-// "open" inside a transaction, "failed" once a statement in it has errored.
 func (db *Postgres) TxStatus() string {
 	switch db.txStatus.Load() {
 	case 'T':
@@ -588,7 +557,6 @@ func (db *Postgres) TxStatus() string {
 	return ""
 }
 
-// byteaColumns flags which of the n result columns hold raw bytes.
 func byteaColumns(rows *sql.Rows, n int) []bool {
 	binary := make([]bool, n)
 	types, err := rows.ColumnTypes()
@@ -603,8 +571,7 @@ func byteaColumns(rows *sql.Rows, n int) []bool {
 	return binary
 }
 
-// scanPgCells is scanCells with bytea shown the way psql prints it (\x hex):
-// raw bytes in a cell would reach the terminal as control sequences.
+// raw bytea in a cell would reach the terminal as control sequences, so it renders as \x hex like psql
 func scanPgCells(rows *sql.Rows, binary []bool) ([]string, error) {
 	row, err := scanCells(rows, len(binary))
 	if err != nil {
@@ -649,8 +616,6 @@ func (db *Postgres) GetProvider() string {
 	return db.Provider
 }
 
-// connectionFor returns the pool for database, opening one on first use. Each
-// pool shares the connect-time config, so only the database name differs.
 func (db *Postgres) connectionFor(database string) (*sql.DB, error) {
 	if database == db.CurrentDatabase {
 		return db.Connection, nil

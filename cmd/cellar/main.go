@@ -102,7 +102,7 @@ func main() {
 		}
 		shown := provider
 		if shown == "" {
-			shown = "provider from the vault URL at connect" // only reachable with --vault-command
+			shown = "provider from the vault URL at connect"
 		}
 		fmt.Printf("cellar: saved connection %q (%s)%s\n", *connName, shown, roSuffix(*connRO))
 		return

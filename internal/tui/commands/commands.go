@@ -19,20 +19,16 @@ type Commands struct {
 	cfg       *config.Config
 	DriverFor func(provider string) drivers.Driver
 
-	// session counts connect/disconnect boundaries; see NewSession.
 	session atomic.Int64
 }
 
-// NewSession marks a connection boundary (connect start, cancel, disconnect).
-// Every command still in flight for the previous session then drops its
-// result instead of delivering it into the next one.
+// commands still in flight for the previous session drop their result instead of delivering it into the next one
 func (c *Commands) NewSession() {
 	if c != nil {
 		c.session.Add(1)
 	}
 }
 
-// scoped ties a command to the session it was created in.
 func (c *Commands) scoped(run func() tea.Msg) tea.Cmd {
 	gen := c.session.Load()
 	return func() tea.Msg {

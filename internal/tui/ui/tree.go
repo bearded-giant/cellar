@@ -223,7 +223,8 @@ func (m Model) openTable(node treeNode) (tea.Model, tea.Cmd) {
 	m.Browse.IsView = node.Kind == kindView
 	m.Browse.GridErr = ""
 	m.Focus = types.FocusGrid
-	return m, m.loadTableCmd(!m.Browse.IsView) // views have no PK/FK metadata to fetch
+	// views have no PK/FK metadata to fetch
+	return m, m.loadTableCmd(!m.Browse.IsView)
 }
 
 func (m Model) handleBrowseTreeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {

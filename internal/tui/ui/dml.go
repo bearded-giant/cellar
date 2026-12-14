@@ -64,8 +64,7 @@ func (m Model) generateDelete() (tea.Model, tea.Cmd) {
 	return m.appendToEditor(stmt)
 }
 
-// quoteIdent quotes one identifier for the live driver, so mixed-case and
-// reserved-word names survive in generated SQL.
+// bare names break on mixed-case and reserved-word identifiers
 func (m Model) quoteIdent(name string) string {
 	if m.ActiveDriver == nil {
 		return name
@@ -73,8 +72,7 @@ func (m Model) quoteIdent(name string) string {
 	return m.ActiveDriver.FormatReference(name)
 }
 
-// quotedTable is the browse table as SQL text: schema and table are quoted
-// separately on schema drivers (the ref splits at its first dot).
+// the ref splits at its first dot; each part is quoted on its own
 func (m Model) quotedTable() string {
 	if m.Browse.UseSchemas {
 		if schema, table, ok := strings.Cut(m.Browse.Table, "."); ok {
@@ -106,8 +104,7 @@ func (m Model) generateInsert() (tea.Model, tea.Cmd) {
 }
 
 // rowWhereClause builds an equality WHERE for a row: primary-key columns when
-// known, else every column (matches the row but verbose). NULL cells use IS
-// NULL. It fails rather than leave a column out, which would widen the match.
+// known, else every column (matches the row but verbose). NULL cells use IS NULL.
 func (m Model) rowWhereClause(row []string) (string, error) {
 	cols := m.Browse.PkColumns
 	if len(cols) == 0 {
@@ -117,6 +114,7 @@ func (m Model) rowWhereClause(row []string) (string, error) {
 	for _, name := range cols {
 		idx := columnIndex(m.Browse.Columns, name)
 		if idx < 0 || idx >= len(row) {
+			// leaving a column out would widen the match
 			return "", fmt.Errorf("column %q is not in this row, cannot target it safely", name)
 		}
 		raw := row[idx]

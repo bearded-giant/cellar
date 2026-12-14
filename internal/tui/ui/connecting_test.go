@@ -51,10 +51,10 @@ func TestEscCancelsConnecting(t *testing.T) {
 	if nm.Connecting || nm.Loading {
 		t.Error("esc must leave the connecting state")
 	}
-	if nm.StatusMsg != "Connect cancelled" {
+	if nm.StatusMsg != "Connect canceled" {
 		t.Errorf("StatusMsg = %q", nm.StatusMsg)
 	}
 	if pending() == nil {
-		t.Error("cancelling a connect must not drop unrelated commands")
+		t.Error("canceling a connect must not drop unrelated commands")
 	}
 }

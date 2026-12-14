@@ -56,8 +56,7 @@ func WaitForPort(ctx context.Context, port string) error {
 	return errors.New("Timeout waiting for port " + port)
 }
 
-// WriteFileAtomic replaces path via a temp file in the same directory and a
-// rename, so a crash or a full disk never leaves a truncated file behind.
+// temp file + rename, so a crash or a full disk never leaves a truncated file behind
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-"+filepath.Base(path)+"-*")
 	if err != nil {

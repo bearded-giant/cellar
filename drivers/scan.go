@@ -2,8 +2,7 @@ package drivers
 
 import "database/sql"
 
-// scanCells reads the current row as grid cells. SQL NULL becomes "NULL&" and
-// the empty string "EMPTY&", so the two stay distinguishable on screen.
+// "NULL&" and "EMPTY&" keep sql null and the empty string apart on screen
 func scanCells(rows *sql.Rows, n int) ([]string, error) {
 	values := make([]sql.NullString, n)
 	dest := make([]any, n)

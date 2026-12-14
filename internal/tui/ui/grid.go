@@ -33,9 +33,7 @@ func displayCell(s string) string {
 	return s
 }
 
-// printable swaps control characters for visible stand-ins, so cell data can
-// neither emit terminal escape sequences nor break the row layout. keepLayout
-// leaves newlines and tabs alone for the multi-line viewers.
+// control characters in cell data would drive the terminal or break the row layout
 func printable(s string, keepLayout bool) string {
 	if !strings.ContainsFunc(s, unicode.IsControl) {
 		return s
@@ -55,14 +53,11 @@ func printable(s string, keepLayout bool) string {
 	}, s)
 }
 
-// gridCell is the on-screen text of a grid cell.
 func gridCell(s string) string {
 	return printable(displayCell(s), false)
 }
 
-// truncateRunes / padRunes are rune-counted, not display-width-counted.
-// ponytail: wide-rune (CJK) cells under-measure; swap in ansi.StringWidth if
-// double-width data shows up.
+// truncateRunes / padRunes are rune-counted, not display-width-counted, so wide (CJK) runes under-measure.
 func truncateRunes(s string, width int) string {
 	if width <= 0 {
 		return ""
@@ -295,8 +290,7 @@ func (m Model) pageRecords(dir int) (tea.Model, tea.Cmd) {
 	return m.reloadRecords()
 }
 
-// hasNextPage trusts a full page over an estimated total, so an estimate that
-// runs low never strands the rows past it.
+// an estimate that runs low must not strand the rows past it
 func (m Model) hasNextPage() bool {
 	if m.Browse.TotalApprox {
 		return len(m.Browse.Rows) >= m.Browse.Limit

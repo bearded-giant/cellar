@@ -32,11 +32,9 @@ func (db *MySQL) TestConnection(urlstr string) (err error) {
 	return db.Connect(urlstr)
 }
 
-// mysqlDialTimeout bounds the TCP dial when the URL sets no timeout of its
-// own; the driver's default is to wait on the OS, which can be minutes.
+// the driver's own default waits on the os, which can be minutes
 const mysqlDialTimeout = "10s"
 
-// withDefaultParam adds key=value to a connection URL unless it already sets key.
 func withDefaultParam(urlstr, key, value string) string {
 	u, err := url.Parse(urlstr)
 	if err != nil || u.Scheme == "" {

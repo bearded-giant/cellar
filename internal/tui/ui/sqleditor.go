@@ -170,7 +170,8 @@ func (e sqlEditor) Update(msg tea.KeyMsg) (sqlEditor, tea.Cmd) {
 	case "delete":
 		e.deleteForward()
 	case "tab":
-		e.insert("    ") // ponytail: literal tab breaks the width=1-per-rune renderer
+		// a literal tab breaks the width=1-per-rune renderer
+		e.insert("    ")
 	case "left":
 		e.moveLeft()
 	case "right":

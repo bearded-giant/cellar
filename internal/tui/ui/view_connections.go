@@ -146,8 +146,6 @@ func (m Model) getStatusBar() string {
 	return msg + dimStyle.Render("  •  ") + verBadge
 }
 
-// txState is the editor session's transaction state ("", "open", "failed")
-// for drivers that pin one.
 func (m Model) txState() string {
 	if ts, ok := m.ActiveDriver.(interface{ TxStatus() string }); ok {
 		return ts.TxStatus()

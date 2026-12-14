@@ -64,8 +64,7 @@ type Model struct {
 	// Tabs are the per-tab browse snapshots; m.Browse mirrors Tabs[TabActive].
 	Tabs      []browseState
 	TabActive int
-	// loadSeq issues the LoadID/NavID tags; never reset, so tags stay unique
-	// across tabs and reconnects.
+	// never reset, so load tags stay unique across tabs and reconnects
 	loadSeq int
 
 	// SQL editor + autocomplete. EditorContent persists the last query across

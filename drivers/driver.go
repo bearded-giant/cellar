@@ -10,8 +10,7 @@ import (
 type Driver interface {
 	Connect(urlstr string) error
 	TestConnection(urlstr string) error
-	// Close releases every server connection the driver holds; safe to call on
-	// a driver that never connected.
+	// safe to call on a driver that never connected
 	Close() error
 	GetDatabases() ([]string, error)
 	GetTables(database string) (map[string][]string, error)
@@ -21,8 +20,7 @@ type Driver interface {
 	GetIndexes(database, table string) ([][]string, error)
 	// the long-running paths take a context so an in-flight query can be
 	// cancelled; metadata getters stay ctx-less (fast)
-	// GetRecords returns one page plus the table's row total. A negative total
-	// is an estimate (its absolute value), given when counting would be slow.
+	// a negative total is an estimate (its absolute value), given when counting would be slow
 	GetRecords(ctx context.Context, database, table, where, sort string, offset, limit int) ([][]string, int, string, error)
 	ExecuteDMLStatement(ctx context.Context, query string) (string, error)
 	// ExecuteQuery fetches at most limit+1 data rows when limit > 0 (the extra
@@ -51,16 +49,12 @@ type Driver interface {
 	SetProvider(provider string)
 }
 
-// ReadOnlySetter is implemented by drivers that can have the server itself
-// refuse writes. Call it before Connect.
+// call SetReadOnly before Connect
 type ReadOnlySetter interface {
 	SetReadOnly(readOnly bool)
 }
 
-// ContextDialer is implemented by drivers that can reach the server through a
-// caller-supplied transport (an SSH client) instead of a loopback port forward.
-// The driver keeps the real hostname, so TLS verification and SNI are
-// unaffected by the tunnel. Call it before Connect.
+// call SetDialFunc before Connect; the driver keeps the real hostname, so tls verification and sni survive the tunnel
 type ContextDialer interface {
 	SetDialFunc(dial func(ctx context.Context, network, addr string) (net.Conn, error))
 }

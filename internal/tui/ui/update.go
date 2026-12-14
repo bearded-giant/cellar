@@ -126,14 +126,13 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.openHelp() // help is reachable everywhere, incl. the editor text box
 	}
 
-	// the connecting modal hides the list: keys must not act on it unseen, or
-	// start a second connect that races the first
+	// the modal hides the list: keys must not act on it unseen or start a racing connect
 	if m.Connecting {
 		if msg.String() == "esc" {
 			m.Cmds.NewSession()
 			m.Connecting = false
 			m.Loading = false
-			m.StatusMsg = "Connect cancelled"
+			m.StatusMsg = "Connect canceled"
 		}
 		return m, nil
 	}
