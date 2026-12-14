@@ -64,7 +64,7 @@ func newTestSSHServer(t *testing.T) *testSSHServer {
 		stop:     make(chan struct{}),
 	}
 	srv.wg.Add(1)
-	go srv.acceptLoop(t)
+	go srv.acceptLoop()
 	return srv
 }
 
@@ -76,7 +76,7 @@ func (s *testSSHServer) Close() {
 
 func (s *testSSHServer) HostPublicKey() ssh.PublicKey { return s.hostKey.PublicKey() }
 
-func (s *testSSHServer) acceptLoop(t *testing.T) {
+func (s *testSSHServer) acceptLoop() {
 	defer s.wg.Done()
 	for {
 		conn, err := s.listener.Accept()
@@ -84,11 +84,11 @@ func (s *testSSHServer) acceptLoop(t *testing.T) {
 			return
 		}
 		s.wg.Add(1)
-		go s.handleConn(t, conn)
+		go s.handleConn(conn)
 	}
 }
 
-func (s *testSSHServer) handleConn(t *testing.T, conn net.Conn) {
+func (s *testSSHServer) handleConn(conn net.Conn) {
 	defer s.wg.Done()
 	defer conn.Close()
 	s.sessMu.Lock()
@@ -108,7 +108,7 @@ func (s *testSSHServer) handleConn(t *testing.T, conn net.Conn) {
 			}
 			return nil, nil
 		},
-		PublicKeyCallback: func(c ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			if s.allowedKey == nil {
 				return nil, errors.New("pubkey auth disabled")
 			}
@@ -310,7 +310,7 @@ func TestDialSSH_DefaultPort(t *testing.T) {
 
 	var capturedAddr string
 	origDial := sshDialFunc
-	sshDialFunc = func(network, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	sshDialFunc = func(_, addr string, _ *ssh.ClientConfig) (*ssh.Client, error) {
 		capturedAddr = addr
 		return nil, errors.New("captured")
 	}
@@ -337,7 +337,7 @@ func TestExpandProxyTokens(t *testing.T) {
 // TestSSHProxyHelperProcess is not a real test: TestDialSSH_ViaProxyCommand
 // re-execs it as the ProxyCommand subprocess, bridging stdio to the TCP addr in
 // CELLAR_PROXY_HELPER_ADDR (avoids depending on nc, which is GNU netcat here).
-func TestSSHProxyHelperProcess(t *testing.T) {
+func TestSSHProxyHelperProcess(_ *testing.T) {
 	addr := os.Getenv("CELLAR_PROXY_HELPER_ADDR")
 	if addr == "" {
 		return

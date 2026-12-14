@@ -2,9 +2,9 @@ package ui
 
 import (
 	"fmt"
-	"github.com/bearded-giant/cellar/drivers"
 	"testing"
 
+	"github.com/bearded-giant/cellar/drivers"
 	"github.com/bearded-giant/cellar/internal/tui/types"
 )
 

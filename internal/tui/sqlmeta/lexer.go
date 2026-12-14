@@ -566,26 +566,3 @@ var sqlBooleans = map[string]bool{
 func isBoolean(upper string) bool {
 	return sqlBooleans[upper]
 }
-
-// visibleLen returns the display width of s, counting tabs as tabWidth spaces.
-func visibleLen(s string, tabWidth int) int {
-	w := 0
-	for _, ch := range s {
-		if ch == '\t' {
-			w += tabWidth - (w % tabWidth)
-		} else {
-			w += runeWidth(ch)
-		}
-	}
-	return w
-}
-
-func runeWidth(r rune) int {
-	if r == '\t' || r == '\n' || r == '\r' {
-		return 0
-	}
-	if r < 128 {
-		return 1
-	}
-	return 1
-}

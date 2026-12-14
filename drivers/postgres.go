@@ -423,6 +423,7 @@ func (db *Postgres) GetRecords(ctx context.Context, database, table, where, sort
 	countQuery += formattedTableName
 
 	if where != "" {
+		// #nosec G202 -- the filter is the user's own WHERE clause, typed in the grid
 		countQuery += fmt.Sprintf(" %s", where)
 	}
 

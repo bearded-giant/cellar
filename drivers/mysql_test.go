@@ -1086,7 +1086,7 @@ func TestMySQL_formatTableName(t *testing.T) {
 }
 
 func TestWithDefaultParam(t *testing.T) {
-	cases := map[string]string{ // #nosec G101 -- placeholder urls
+	cases := map[string]string{
 		"mysql://u@h:3306/db":           "mysql://u@h:3306/db?timeout=10s",
 		"mysql://u@h/db?parseTime=true": "mysql://u@h/db?parseTime=true&timeout=10s",
 		"mysql://u@h/db?timeout=3s":     "mysql://u@h/db?timeout=3s",

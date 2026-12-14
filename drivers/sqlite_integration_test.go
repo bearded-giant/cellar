@@ -403,7 +403,7 @@ func TestSQLite_RealFile_GetRecords_Pagination(t *testing.T) {
 }
 
 // modernc's sqlite interrupts a running statement when the context is
-// cancelled; a long recursive CTE must return promptly with an error.
+// canceled; a long recursive CTE must return promptly with an error.
 func TestSQLite_RealFile_ExecuteQuery_ContextCancel(t *testing.T) {
 	db := seededRealSQLite(t)
 
@@ -438,7 +438,7 @@ func TestSQLite_RealFile_ExecuteQuery_PreCancelledContext(t *testing.T) {
 	cancel()
 
 	if _, _, err := db.ExecuteQuery(ctx, `SELECT id FROM users`, 0); err == nil {
-		t.Fatal("expected error for pre-cancelled context")
+		t.Fatal("expected error for pre-canceled context")
 	}
 }
 

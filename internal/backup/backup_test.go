@@ -99,9 +99,11 @@ func TestImportRejectsTraversal(t *testing.T) {
 	if _, err := tw.Write(body); err != nil {
 		t.Fatal(err)
 	}
-	tw.Close()
-	gz.Close()
-	f.Close()
+	for _, c := range []io.Closer{tw, gz, f} {
+		if err := c.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	if _, err := Import(hostile); err == nil || !strings.Contains(err.Error(), "suspicious") {
 		t.Errorf("hostile path must be rejected, got err=%v", err)

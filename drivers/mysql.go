@@ -137,6 +137,7 @@ func (db *MySQL) GetTableColumns(database, table string) (results [][]string, er
 	}
 
 	query := "SHOW FULL COLUMNS FROM "
+	// #nosec G202 -- the identifiers are quoted by formatTableName
 	query += db.formatTableName(database, table)
 
 	rows, err := db.Connection.Query(query)
@@ -286,6 +287,7 @@ func (db *MySQL) GetIndexes(database, table string) (results [][]string, err err
 	}
 
 	query := "SHOW INDEX FROM "
+	// #nosec G202 -- the identifiers are quoted by formatTableName
 	query += db.formatTableName(database, table)
 
 	rows, err := db.Connection.Query(query)
@@ -405,6 +407,7 @@ func (db *MySQL) GetRecords(ctx context.Context, database, table, where, sort st
 	countQuery += fmt.Sprintf("`%s`.", database)
 	countQuery += fmt.Sprintf("`%s`", table)
 	if where != "" { // Add WHERE clause to count query as well if it exists
+		// #nosec G202 -- the filter is the user's own WHERE clause, typed in the grid
 		countQuery += fmt.Sprintf(" %s", where)
 	}
 	countRow := db.Connection.QueryRowContext(ctx, countQuery)

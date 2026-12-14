@@ -252,7 +252,7 @@ func TestVisibleColsForCursor(t *testing.T) {
 	}
 	// cursor is always inside the returned window
 	s, e = visibleColsForCursor(widths, 2, 5)
-	if !(s <= 2 && 2 < e) {
+	if s > 2 || 2 >= e {
 		t.Errorf("cursor 2 not in window (%d,%d)", s, e)
 	}
 }

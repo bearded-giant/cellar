@@ -48,7 +48,7 @@ func (a *Autocompleter) SetColumns(table string, columns []string) {
 }
 
 // GetCompletions returns completion items matching prefix using fuzzy search
-// (exact > prefix > substring > fuzzy). If tableHint is non-empty it prioritises
+// (exact > prefix > substring > fuzzy). If tableHint is non-empty it prioritizes
 // columns from that table. When prefix is empty but tableHint is set (user typed
 // "table."), all columns for that table are returned.
 func (a *Autocompleter) GetCompletions(prefix string, tableHint string) []CompletionItem {
@@ -148,12 +148,6 @@ func (a *Autocompleter) Complete(text string, cursorPos int) []CompletionItem {
 // INTO / UPDATE clauses (in order of appearance), as written in the SQL.
 func ReferencedTables(sql string) []string {
 	return scanSQLContext(sql).Tables
-}
-
-// extractPrefix extracts the word being typed at cursorPos (a rune offset).
-func extractPrefix(text string, cursorPos int) string {
-	prefix, _ := extractCompletionContext(text, cursorPos)
-	return prefix
 }
 
 // extractCompletionContext splits the current word segment at the cursor into a

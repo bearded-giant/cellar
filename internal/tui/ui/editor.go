@@ -284,7 +284,7 @@ func (m Model) handleEditorScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	if msg.String() == "esc" && m.QueryRunning {
 		if commands.CancelRunningQuery() {
-			m.StatusMsg = "Cancelling query…"
+			m.StatusMsg = "Canceling query…"
 		}
 		return m, nil
 	}
@@ -294,7 +294,7 @@ func (m Model) handleEditorScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+s":
 		return m.openSaveQuery()
 	case "ctrl+o": // saved + history picker
-		m.EditorContent = m.EditorArea.Value() // preserve the buffer if cancelled
+		m.EditorContent = m.EditorArea.Value() // preserve the buffer if canceled
 		return m.openSavedQueries()
 	case "ctrl+t":
 		return m.newQueryTab()
@@ -675,7 +675,7 @@ func (m Model) handleQueryExecutedMsg(msg types.QueryExecutedMsg) (tea.Model, te
 		m.Browse.Columns = nil
 		m.Browse.Rows = nil
 		m.Browse.Label = "query"
-		m.StatusMsg = "Query cancelled"
+		m.StatusMsg = "Query canceled"
 		return m, nil
 	}
 	if msg.Err != nil {
@@ -737,7 +737,7 @@ func (m Model) queryStatusLine() string {
 	return successStyle.Render(msg)
 }
 
-// isCancelledErr matches a user-cancelled query across drivers: context
+// isCancelledErr matches a user-canceled query across drivers: context
 // cancellation, or sqlite/modernc's "interrupted" when killed mid-execution.
 func isCancelledErr(err error) bool {
 	if err == nil {

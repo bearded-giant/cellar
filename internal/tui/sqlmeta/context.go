@@ -105,10 +105,10 @@ func cursorDepth(text string, cursorPos int) int {
 		if t.Start >= cursorPos {
 			break
 		}
-		w := slice(runes, t)
-		if w == "(" {
+		switch slice(runes, t) {
+		case "(":
 			depth++
-		} else if w == ")" {
+		case ")":
 			depth--
 		}
 	}
@@ -187,10 +187,10 @@ func skipParenBlock(runes []rune, tokens []Token, i *int) {
 	depth := 1
 	*i++
 	for *i < len(tokens) && depth > 0 {
-		w := tokenWord(runes, tokens, *i)
-		if w == "(" {
+		switch tokenWord(runes, tokens, *i) {
+		case "(":
 			depth++
-		} else if w == ")" {
+		case ")":
 			depth--
 		}
 		*i++

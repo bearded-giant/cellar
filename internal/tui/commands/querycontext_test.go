@@ -25,7 +25,7 @@ func TestStartQueryContext_CancelRunningQueryCancelsContext(t *testing.T) {
 	select {
 	case <-ctx.Done():
 	default:
-		t.Error("context must be cancelled after CancelRunningQuery")
+		t.Error("context must be canceled after CancelRunningQuery")
 	}
 }
 
@@ -58,7 +58,7 @@ func TestStartQueryContext_NewQueryReplacesOld(t *testing.T) {
 	select {
 	case <-ctx2.Done():
 	default:
-		t.Error("second query's context must be cancelled")
+		t.Error("second query's context must be canceled")
 	}
 }
 
@@ -100,7 +100,7 @@ func TestCapQueryRows(t *testing.T) {
 	if truncated || total != 3 || len(got) != 4 {
 		t.Error("limit 0 must not cap")
 	}
-	got, total, truncated = capQueryRows(rows, 3, 3)
+	_, total, truncated = capQueryRows(rows, 3, 3)
 	if truncated || total != 3 {
 		t.Error("at-limit result must not flag truncation")
 	}

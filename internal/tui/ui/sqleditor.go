@@ -155,7 +155,7 @@ func (e sqlEditor) Update(msg tea.KeyMsg) (sqlEditor, tea.Cmd) {
 	}
 	typing := msg.Key().Text != ""
 	if typing || isEditMutation(s) {
-		if !(typing && e.lastIns) {
+		if !typing || !e.lastIns {
 			e.pushUndo() // coalesce a run of typing into a single undo step
 		}
 		e.lastIns = typing
@@ -336,18 +336,18 @@ func (e *sqlEditor) toggleCommentSpan(start, end int) {
 		first, last = last, first
 	}
 
-	allCommented, any := true, false
+	allCommented, hasBody := true, false
 	for r := first; r <= last; r++ {
 		body := strings.TrimLeft(e.lines[r], " \t")
 		if body == "" {
 			continue
 		}
-		any = true
+		hasBody = true
 		if !strings.HasPrefix(body, "--") {
 			allCommented = false
 		}
 	}
-	if !any {
+	if !hasBody {
 		return
 	}
 

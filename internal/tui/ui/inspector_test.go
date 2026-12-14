@@ -87,7 +87,7 @@ func TestInspector_TabSwitchLazyLoads(t *testing.T) {
 	}
 	res, _ = m.handleTableDDLLoadedMsg(types.TableDDLLoadedMsg{Table: "widgets", DDL: "CREATE TABLE widgets (id);"})
 	m = res.(Model)
-	res, cmd = m.switchInspectorTab(inspTableColumns)
+	res, _ = m.switchInspectorTab(inspTableColumns)
 	m = res.(Model)
 	res, cmd = m.switchInspectorTab(inspTableDDL)
 	m = res.(Model)

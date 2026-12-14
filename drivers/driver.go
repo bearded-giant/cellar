@@ -19,7 +19,7 @@ type Driver interface {
 	GetForeignKeys(database, table string) ([][]string, error)
 	GetIndexes(database, table string) ([][]string, error)
 	// the long-running paths take a context so an in-flight query can be
-	// cancelled; metadata getters stay ctx-less (fast)
+	// canceled; metadata getters stay ctx-less (fast)
 	// a negative total is an estimate (its absolute value), given when counting would be slow
 	GetRecords(ctx context.Context, database, table, where, sort string, offset, limit int) ([][]string, int, string, error)
 	ExecuteDMLStatement(ctx context.Context, query string) (string, error)

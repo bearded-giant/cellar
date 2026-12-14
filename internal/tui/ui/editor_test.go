@@ -10,9 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/bearded-giant/cellar/drivers"
-
 	"github.com/bearded-giant/cellar/internal/tui/sqlmeta"
-
 	"github.com/bearded-giant/cellar/internal/tui/types"
 )
 
@@ -647,14 +645,14 @@ func TestQueryCancelled_ErrClassification(t *testing.T) {
 
 	res2, _ := m.handleQueryExecutedMsg(types.QueryExecutedMsg{Err: context.Canceled})
 	m = res2.(Model)
-	if m.Browse.GridErr != "" || m.StatusMsg != "Query cancelled" {
+	if m.Browse.GridErr != "" || m.StatusMsg != "Query canceled" {
 		t.Errorf("cancel classified as error: gridErr=%q status=%q", m.Browse.GridErr, m.StatusMsg)
 	}
 
 	m.QueryRunning = true
 	res2, _ = m.handleQueryExecutedMsg(types.QueryExecutedMsg{Err: errors.New("interrupted (9)")})
 	m = res2.(Model)
-	if m.StatusMsg != "Query cancelled" {
+	if m.StatusMsg != "Query canceled" {
 		t.Errorf("sqlite interrupt not classified: %q", m.StatusMsg)
 	}
 

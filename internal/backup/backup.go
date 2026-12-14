@@ -47,6 +47,12 @@ func Export(out, dir string) (string, error) {
 	gz := gzip.NewWriter(f)
 	tw := tar.NewWriter(gz)
 
+	root, err := os.OpenRoot(src)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+
 	count := 0
 	walkErr := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -69,7 +75,8 @@ func Export(out, dir string) (string, error) {
 		if err := tw.WriteHeader(hdr); err != nil {
 			return err
 		}
-		in, err := os.Open(path)
+		// through the root: a symlink swapped in mid-walk cannot lead outside the config dir
+		in, err := root.Open(rel)
 		if err != nil {
 			return err
 		}

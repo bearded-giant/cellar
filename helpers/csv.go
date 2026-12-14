@@ -55,12 +55,6 @@ func (w *CSVWriter) WriteRecords(records [][]string, includeHeader bool) error {
 		return nil
 	}
 
-	// Initialize column count and reusable slice on first write
-	if w.columnCount == 0 {
-		w.columnCount = len(records[0])
-		w.cleanedRecord = make([]string, w.columnCount)
-	}
-
 	writeRow := func(record []string) error {
 		for i := range w.cleanedRecord {
 			if i < len(record) {
@@ -72,12 +66,20 @@ func (w *CSVWriter) WriteRecords(records [][]string, includeHeader bool) error {
 		return w.csvWriter.Write(w.cleanedRecord)
 	}
 
-	if includeHeader {
-		if err := writeRow(records[0]); err != nil {
-			return err
+	for i, record := range records {
+		// Initialize column count and reusable slice on first write
+		if w.columnCount == 0 {
+			w.columnCount = len(record)
+			w.cleanedRecord = make([]string, w.columnCount)
 		}
-	}
-	for _, record := range records[1:] {
+		if i == 0 {
+			if includeHeader {
+				if err := writeRow(record); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if err := writeRow(record); err != nil {
 			return err
 		}

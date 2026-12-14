@@ -50,7 +50,7 @@ var paletteCommands = []paletteCommand{
 	{
 		name: "settings",
 		desc: "open the settings screen",
-		run: func(m Model, args []string) (Model, tea.Cmd, bool) {
+		run: func(m Model, _ []string) (Model, tea.Cmd, bool) {
 			res, cmd := m.openSettings()
 			return res.(Model), cmd, false
 		},
@@ -96,7 +96,7 @@ var paletteCommands = []paletteCommand{
 	{
 		name: "help",
 		desc: "open the keybinding cheatsheet",
-		run: func(m Model, args []string) (Model, tea.Cmd, bool) {
+		run: func(m Model, _ []string) (Model, tea.Cmd, bool) {
 			res, cmd := m.openHelp()
 			return res.(Model), cmd, false
 		},
@@ -104,7 +104,7 @@ var paletteCommands = []paletteCommand{
 	{
 		name: "quit", aliases: []string{"q"},
 		desc: "quit cellar",
-		run: func(m Model, args []string) (Model, tea.Cmd, bool) {
+		run: func(m Model, _ []string) (Model, tea.Cmd, bool) {
 			return m, tea.Quit, false
 		},
 	},

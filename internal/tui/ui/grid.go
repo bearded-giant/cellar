@@ -84,8 +84,8 @@ func padRunes(s string, width int) string {
 }
 
 // colWidths sizes each column to the widest of its header and visible cells,
-// floored at 3 and capped at cap.
-func colWidths(columns []string, rows [][]string, cap int) []int {
+// floored at 3 and capped at maxWidth.
+func colWidths(columns []string, rows [][]string, maxWidth int) []int {
 	w := make([]int, len(columns))
 	for i, c := range columns {
 		w[i] = len([]rune(gridCell(c)))
@@ -98,8 +98,8 @@ func colWidths(columns []string, rows [][]string, cap int) []int {
 		}
 	}
 	for i := range w {
-		if w[i] > cap {
-			w[i] = cap
+		if w[i] > maxWidth {
+			w[i] = maxWidth
 		}
 		if w[i] < 3 {
 			w[i] = 3

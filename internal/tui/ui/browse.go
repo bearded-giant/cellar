@@ -149,7 +149,7 @@ func (m Model) handleBrowseScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "q":
 		if m.Browse.GridLoading && commands.CancelRunningQuery() {
-			m.StatusMsg = "Cancelling load…"
+			m.StatusMsg = "Canceling load…"
 			return m, nil
 		}
 		// back one level: a grid-focused table backs out to the tree; only the
@@ -335,7 +335,7 @@ func (m Model) handleRecordsLoadedMsg(msg types.RecordsLoadedMsg) (tea.Model, te
 		m.Browse.Rows = nil
 		m.Browse.Total = 0
 		m.Browse.RowCursor = 0
-		m.StatusMsg = "Load cancelled"
+		m.StatusMsg = "Load canceled"
 		return m, nil
 	}
 	if msg.Err != nil {

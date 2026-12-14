@@ -380,6 +380,7 @@ func (db *SQLite) GetRecords(ctx context.Context, _, table, where, sort string, 
 	countQuery := "SELECT COUNT(*) FROM "
 	countQuery += db.formatTableName(table)
 	if where != "" { // Add WHERE clause to count query as well if it exists
+		// #nosec G202 -- the filter is the user's own WHERE clause, typed in the grid
 		countQuery += fmt.Sprintf(" %s", where)
 	}
 	countRow := db.Connection.QueryRowContext(ctx, countQuery)
