@@ -133,6 +133,10 @@ func (m Model) rowWhereClause(row []string) (string, error) {
 // appendToEditor appends a statement to the editor buffer (blank line between
 // statements) and opens the query workspace focused on it.
 func (m Model) appendToEditor(stmt string) (tea.Model, tea.Cmd) {
+	// from the results pane the text box holds edits EditorContent has not seen
+	if m.editorLive() {
+		m.EditorContent = m.EditorArea.Value()
+	}
 	if strings.TrimSpace(m.EditorContent) == "" {
 		m.EditorContent = stmt
 	} else {

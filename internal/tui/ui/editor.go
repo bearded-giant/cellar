@@ -98,6 +98,8 @@ func (m Model) newEditorArea(content string) sqlEditor {
 
 func (m Model) openEditor() (tea.Model, tea.Cmd) {
 	m.ensureQueryTabs()
+	// a paste or a global chord can come before the first key that would set this
+	m.GridReturnScreen = types.ScreenEditor
 	m.EditorArea = m.newEditorArea(m.EditorContent)
 	if m.QueryTabActive < len(m.QueryTabs) {
 		t := m.QueryTabs[m.QueryTabActive]

@@ -40,16 +40,29 @@ func (m *Model) ensureQueryTabs() {
 	}
 }
 
+// the text box, not EditorContent, holds the truth on the editor screen and under a modal opened over it:
+// a disconnect or quit from there must still persist what was typed and never run
+func (m Model) editorLive() bool {
+	if len(m.EditorArea.lines) == 0 {
+		return false
+	}
+	if m.Screen == types.ScreenEditor {
+		return true
+	}
+	return m.GridReturnScreen == types.ScreenEditor &&
+		m.Screen != types.ScreenBrowse && m.Screen != types.ScreenConnections
+}
+
 // syncActiveQueryTab writes the live editor fields back into the snapshot slot.
 func (m *Model) syncActiveQueryTab() {
 	if m.QueryTabActive < 0 || m.QueryTabActive >= len(m.QueryTabs) {
-		if m.Screen == types.ScreenEditor {
+		if m.editorLive() {
 			m.EditorContent = m.EditorArea.Value()
 		}
 		return
 	}
 	t := &m.QueryTabs[m.QueryTabActive]
-	if m.Screen == types.ScreenEditor {
+	if m.editorLive() {
 		m.EditorContent = m.EditorArea.Value()
 		t.Row, t.Col = m.EditorArea.row, m.EditorArea.col
 	}

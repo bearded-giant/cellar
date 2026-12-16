@@ -16,7 +16,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.Width = msg.Width
 		m.Height = msg.Height
 		m.sizeFormInputs()
-		if m.Screen == types.ScreenEditor {
+		// a modal over the editor returns to it without a resize of its own
+		if m.editorLive() {
 			ew, _, _ := m.queryLayout()
 			m.EditorArea.SetWidth(ew)
 			m.syncEditorHeight()
