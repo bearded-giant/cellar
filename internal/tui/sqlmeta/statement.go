@@ -35,18 +35,35 @@ func StatementBoundsAt(text string, off int) (start, end int) {
 	if off > len(runes) {
 		off = len(runes)
 	}
+	eol := off
+	for eol < len(runes) && runes[eol] != '\n' {
+		eol++
+	}
 	start = 0
 	for _, t := range Tokenize(text) {
 		if t.Type != Punctuation || t.Start >= len(runes) || runes[t.Start] != ';' {
 			continue
 		}
 		if t.Start < off {
+			// at the end of the line its ';' closes, the cursor is still on that statement, not the one below
+			if blankRunes(runes[t.Start+1:off]) && blankRunes(runes[off:eol]) {
+				return start, t.Start
+			}
 			start = t.Start + 1
 		} else {
 			return start, t.Start
 		}
 	}
 	return start, len(runes)
+}
+
+func blankRunes(rs []rune) bool {
+	for _, r := range rs {
+		if r != ' ' && r != '\t' && r != '\r' {
+			return false
+		}
+	}
+	return true
 }
 
 // StatementAt returns the SQL statement that the rune offset `off` falls in.
