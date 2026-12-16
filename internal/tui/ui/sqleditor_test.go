@@ -178,3 +178,11 @@ func TestSQLEditor_ViewExactHeightAndScroll(t *testing.T) {
 		t.Fatalf("View should show the scrolled-to tail, not the head:\n%q", v)
 	}
 }
+
+func TestPaste_ExpandsTabs(t *testing.T) {
+	e := newEditor("", 30, 5)
+	e.Paste("select\t1")
+	if got := e.Value(); got != "select    1" {
+		t.Errorf("pasted text = %q, want the tab expanded like the tab key", got)
+	}
+}

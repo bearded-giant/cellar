@@ -200,6 +200,8 @@ func (e *sqlEditor) Paste(s string) {
 	}
 	e.pushUndo()
 	e.lastIns = false
+	// a literal tab breaks the width=1-per-rune renderer, same as the tab key
+	s = strings.ReplaceAll(s, "\t", "    ")
 	if strings.ContainsAny(s, "\r\n") {
 		e.insertMultiline(s)
 	} else {
