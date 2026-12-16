@@ -81,6 +81,8 @@ Postgres URLs take the usual libpq parameters: `sslmode`, `sslrootcert`, `connec
 
 The SQL editor keeps one connection of its own for the whole session. `BEGIN` in one run and `COMMIT` in a later one do what you expect, `SET` and temp tables stick, and the status bar shows `TXN` while a transaction is open (`TXN FAILED` once a statement in it has errored). Browsing and the inspector use separate connections, so a half-finished transaction never gets in their way. If the editor's connection drops while idle, the next statement reopens it; if a transaction went down with it, cellar says so and does not run the statement, since it would otherwise commit on its own.
 
+You don't have to type the ending either: `alt+c` commits and `alt+r` rolls back whatever transaction the editor has open, and `:commit` / `:rollback` do the same from the command palette. Committing a transaction that already hit an error rolls it back, which is all Postgres will do with it, and cellar tells you so. `StatementTimeout` (seconds, under `[application]`, `0` for off) puts a ceiling on how long an editor statement may run. It's set on the editor's connection when that opens, so browsing and the inspector never get cut short, a change takes hold on the next connect, and a `SET statement_timeout` of your own still wins for the session.
+
 One catch: all of that assumes cellar is talking to Postgres itself. Behind a transaction-mode pooler (PgBouncer, or Neon's `-pooler` host) the server side of the connection gets handed to another client between statements, so `SET` and temp tables only last until the current transaction ends. `BEGIN` ... `COMMIT` across runs still works. If you lean on session state, point cellar at the direct host; on Neon that's the same hostname without `-pooler`.
 
 Very large tables show an estimated row count (`rows 1-100 of ~48210000`) instead of counting every row on each page. Filtered views and smaller tables are counted exactly. An unsorted table pages in primary-key order so rows never repeat or go missing between pages.
@@ -156,6 +158,7 @@ Press `?` or `ctrl+g` anywhere for the full keymap. The essentials:
 | `ctrl+shift+y` | yank the cursor line only (`alt+y` in legacy terminals) |
 | `ctrl+s` / `ctrl+shift+s` | save (names an `untitled` buffer) / save as |
 | `ctrl+o` | saved queries + history picker |
+| `alt+c` / `alt+r` | commit / roll back the open transaction (Postgres) |
 
 Query buffers are tabs: each shows as `1:name` in a bar above the editor, named `untitled` until you save it — `ctrl+s` prompts for a name and that name becomes the tab title and the saved-query entry in one step. Buffers, names, and your sidebar preference persist per connection, so disconnecting and coming back restores your workspace exactly.
 
@@ -169,9 +172,9 @@ A per-repo `.cellar.toml` in your working directory replaces the global connecti
 
 You can read and write `[application]` settings from the CLI without opening the file: `cellar config list` shows everything, `cellar config get QueryRowLimit` reads one, and `cellar config set BackupDir ~/cellar-backups` writes one back (keys are case-insensitive, connections and other settings are preserved).
 
-For everything else there's a command palette: press `:` on the connections screen, the browse screen, or the editor's results pane. It takes `backup [path]`, `import <backup.tar.gz>`, `set <key> <value>`, `get <key>`, `settings`, `help`, and `quit` (`q`), with the available commands listed right in the modal. New commands get added to a registry, so features can land there without claiming another keybind.
+For everything else there's a command palette: press `:` on the connections screen, the browse screen, or the editor's results pane. It takes `backup [path]`, `import <backup.tar.gz>`, `set <key> <value>`, `get <key>`, `settings`, `commit`, `rollback`, `help`, and `quit` (`q`), with the available commands listed right in the modal. New commands get added to a registry, so features can land there without claiming another keybind.
 
-There's also an in-app settings screen: press `,` on the connections or browse screen. It covers the everyday knobs — `BackupDir`, `DefaultPageSize`, `QueryRowLimit`, `MaxQueryHistoryPerConnection`, `DisableSidebar` — with `enter` to edit (booleans just toggle), saved straight to the config file and applied live where that makes sense. Deeper settings stay in the TOML; the screen tells you where.
+There's also an in-app settings screen: press `,` on the connections or browse screen. It covers the everyday knobs — `BackupDir`, `DefaultPageSize`, `QueryRowLimit`, `StatementTimeout`, `MaxQueryHistoryPerConnection`, `DisableSidebar` — with `enter` to edit (booleans just toggle), saved straight to the config file and applied live where that makes sense. Deeper settings stay in the TOML; the screen tells you where.
 
 ## Backup and restore
 

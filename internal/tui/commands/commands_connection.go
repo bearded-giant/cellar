@@ -210,6 +210,9 @@ func (c *Commands) Connect(conn models.Connection) tea.Cmd {
 			if ro, ok := driver.(drivers.ReadOnlySetter); ok {
 				ro.SetReadOnly(conn.ReadOnly)
 			}
+			if st, ok := driver.(drivers.StatementTimeoutSetter); ok {
+				st.SetStatementTimeout(c.statementTimeout())
+			}
 			err = driver.Connect(url)
 		}
 

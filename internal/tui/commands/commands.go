@@ -2,6 +2,7 @@ package commands
 
 import (
 	"sync/atomic"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -127,6 +128,13 @@ func (c *Commands) queryRowLimit() int {
 		return 0
 	}
 	return c.cfg.AppConfig.QueryRowLimit
+}
+
+func (c *Commands) statementTimeout() time.Duration {
+	if c.cfg == nil || c.cfg.AppConfig == nil || c.cfg.AppConfig.StatementTimeout <= 0 {
+		return 0
+	}
+	return time.Duration(c.cfg.AppConfig.StatementTimeout) * time.Second
 }
 
 // capQueryRows trims the limit+1 truncation probe row (see Driver.ExecuteQuery).

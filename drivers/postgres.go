@@ -32,9 +32,10 @@ type Postgres struct {
 	Urlstr          string
 
 	// shared by every pool so tls settings and url params reach the other databases; nil when Connection was injected
-	cfg      *pgx.ConnConfig
-	readOnly bool
-	dial     pgconn.DialFunc
+	cfg         *pgx.ConnConfig
+	readOnly    bool
+	dial        pgconn.DialFunc
+	stmtTimeout time.Duration
 
 	mu          sync.Mutex
 	pools       map[string]*sql.DB
@@ -143,6 +144,11 @@ func (db *Postgres) SetDialFunc(dial func(ctx context.Context, network, addr str
 // must be called before Connect
 func (db *Postgres) SetReadOnly(readOnly bool) {
 	db.readOnly = readOnly
+}
+
+// must be called before Connect
+func (db *Postgres) SetStatementTimeout(d time.Duration) {
+	db.stmtTimeout = d
 }
 
 func (db *Postgres) open(cfg *pgx.ConnConfig) *sql.DB {
@@ -509,6 +515,14 @@ func (db *Postgres) sessionConn(ctx context.Context) (*sql.Conn, error) {
 		conn, err := db.Connection.Conn(ctx)
 		if err != nil {
 			return nil, err
+		}
+		if db.stmtTimeout > 0 {
+			// on this connection only, and after connecting: poolers reject startup parameters they do not know
+			set := fmt.Sprintf("SET statement_timeout = %d", db.stmtTimeout.Milliseconds())
+			if _, err := conn.ExecContext(ctx, set, pgx.QueryExecModeSimpleProtocol); err != nil {
+				_ = conn.Close()
+				return nil, err
+			}
 		}
 		db.session = conn
 	}

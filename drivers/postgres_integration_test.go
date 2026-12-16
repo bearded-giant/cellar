@@ -383,3 +383,51 @@ func TestPostgresIntegration_ReadOnlyIsEnforcedByServer(t *testing.T) {
 		t.Errorf("reads must still work: %v", err)
 	}
 }
+
+func TestPostgresIntegration_StatementTimeoutBoundsTheEditorSessionOnly(t *testing.T) {
+	url := os.Getenv("CELLAR_PG_URL")
+	if url == "" {
+		t.Skip("CELLAR_PG_URL not set")
+	}
+	pg := &Postgres{}
+	pg.SetStatementTimeout(300 * time.Millisecond)
+	if err := pg.Connect(url); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(func() { _ = pg.Close() })
+	ctx := context.Background()
+
+	start := time.Now()
+	_, _, err := pg.ExecuteQuery(ctx, "SELECT pg_sleep(10)", 0)
+	if err == nil || !strings.Contains(err.Error(), "statement timeout") {
+		t.Fatalf("err = %v, want the server's statement timeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("the statement ran %v under a 300ms timeout", elapsed)
+	}
+
+	// the session outlives the timeout and keeps the setting
+	rows, _, err := pg.ExecuteQuery(ctx, "SHOW statement_timeout", 0)
+	if err != nil || len(rows) != 2 || rows[1][0] != "300ms" {
+		t.Errorf("session statement_timeout: rows = %v err = %v, want 300ms", rows, err)
+	}
+
+	// browse and metadata run on the pool and are not bounded
+	var setting string
+	if err := pg.Connection.QueryRowContext(ctx, "SHOW statement_timeout").Scan(&setting); err != nil || setting != "0" {
+		t.Errorf("pool statement_timeout = %q err = %v, want 0", setting, err)
+	}
+
+	// a transaction that timed out is failed: COMMIT rolls it back, as the status line says
+	mustExec(t, pg, "BEGIN")
+	if _, _, err := pg.ExecuteQuery(ctx, "SELECT pg_sleep(10)", 0); err == nil {
+		t.Fatal("the statement must time out inside the transaction too")
+	}
+	if got := pg.TxStatus(); got != "failed" {
+		t.Errorf("TxStatus after a timeout in a transaction = %q, want failed", got)
+	}
+	mustExec(t, pg, "COMMIT")
+	if got := pg.TxStatus(); got != "" {
+		t.Errorf("TxStatus after COMMIT = %q, want idle", got)
+	}
+}

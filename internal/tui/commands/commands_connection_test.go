@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bearded-giant/cellar/drivers"
 	"github.com/bearded-giant/cellar/internal/tui/types"
@@ -37,9 +38,12 @@ type stubDriver struct {
 	viewDef string
 	ddl     string
 
-	closed   int
-	readOnly *bool // set once SetReadOnly is called
+	closed      int
+	readOnly    *bool // set once SetReadOnly is called
+	stmtTimeout time.Duration
 }
+
+func (s *stubDriver) SetStatementTimeout(d time.Duration) { s.stmtTimeout = d }
 
 func (s *stubDriver) SetReadOnly(readOnly bool) { s.readOnly = &readOnly }
 

@@ -94,6 +94,22 @@ var paletteCommands = []paletteCommand{
 		},
 	},
 	{
+		name: "commit",
+		desc: "commit the editor's open transaction (alt+c in the editor)",
+		run: func(m Model, _ []string) (Model, tea.Cmd, bool) {
+			res, cmd := m.endTransaction(true)
+			return res.(Model), cmd, false
+		},
+	},
+	{
+		name: "rollback",
+		desc: "roll back the editor's open transaction (alt+r in the editor)",
+		run: func(m Model, _ []string) (Model, tea.Cmd, bool) {
+			res, cmd := m.endTransaction(false)
+			return res.(Model), cmd, false
+		},
+	},
+	{
 		name: "help",
 		desc: "open the keybinding cheatsheet",
 		run: func(m Model, _ []string) (Model, tea.Cmd, bool) {

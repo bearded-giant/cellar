@@ -360,3 +360,20 @@ func (c *Commands) RunQuery(driver drivers.Driver, query string, readOnly bool, 
 		return types.QueryExecutedMsg{Query: query, Info: info, Err: err}
 	})
 }
+
+// fixed statements only, so there is nothing here for the read-only scan to judge
+func (c *Commands) EndTransaction(driver drivers.Driver, commit bool) tea.Cmd {
+	return c.scoped(func() tea.Msg {
+		stmt, failed := "ROLLBACK", false
+		if commit {
+			stmt = "COMMIT"
+			if ts, ok := driver.(interface{ TxStatus() string }); ok {
+				failed = ts.TxStatus() == "failed"
+			}
+		}
+		ctx, done := StartQueryContext()
+		defer done()
+		_, err := driver.ExecuteDMLStatement(ctx, stmt)
+		return types.TransactionEndedMsg{Commit: commit, Committed: commit && !failed && err == nil, Err: err}
+	})
+}

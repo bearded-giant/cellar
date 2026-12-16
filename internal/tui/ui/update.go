@@ -91,6 +91,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleQueryStateLoadedMsg(msg)
 	case types.QueryStateSavedMsg:
 		return m.handleQueryStateSavedMsg(msg)
+	case types.TransactionEndedMsg:
+		return m.handleTransactionEndedMsg(msg)
 	case types.BackupDoneMsg:
 		if msg.Err != nil {
 			m.StatusMsg = "Backup failed: " + msg.Err.Error()

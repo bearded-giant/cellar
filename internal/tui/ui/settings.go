@@ -24,6 +24,7 @@ var settingsItems = []struct {
 	{"BackupDir", false, "where `cellar export` writes archives (empty = current dir)"},
 	{"DefaultPageSize", false, "rows per page when browsing tables"},
 	{"QueryRowLimit", false, "editor SELECT fetch cap (0 = default 5000, -1 = unlimited)"},
+	{"StatementTimeout", false, "editor statement timeout in seconds, postgres (0 = off; applies on the next connect)"},
 	{"MaxQueryHistoryPerConnection", false, "history entries kept per connection"},
 	{"DisableSidebar", true, "open the SQL editor with the schema sidebar hidden"},
 }

@@ -71,3 +71,11 @@ type TableDDLLoadedMsg struct {
 	DDL   string
 	Err   error
 }
+
+// Committed is false when a COMMIT landed on a failed transaction: the server
+// rolls that back and reports no error.
+type TransactionEndedMsg struct {
+	Commit    bool
+	Committed bool
+	Err       error
+}

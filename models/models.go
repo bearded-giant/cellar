@@ -11,6 +11,9 @@ type AppConfig struct {
 	// BackupDir is where `cellar export` writes archives when no path is given
 	// ("" = current directory). Supports a leading ~/.
 	BackupDir string
+	// StatementTimeout is the SQL editor session's statement_timeout in seconds
+	// (postgres; 0 = none). Browse and metadata connections are not bounded.
+	StatementTimeout int
 }
 
 type Connection struct {

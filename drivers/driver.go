@@ -3,6 +3,7 @@ package drivers
 import (
 	"context"
 	"net"
+	"time"
 
 	"github.com/bearded-giant/cellar/models"
 )
@@ -52,6 +53,11 @@ type Driver interface {
 // call SetReadOnly before Connect
 type ReadOnlySetter interface {
 	SetReadOnly(readOnly bool)
+}
+
+// call SetStatementTimeout before Connect; it bounds the editor session only, so a slow browse or catalog query is never cut short
+type StatementTimeoutSetter interface {
+	SetStatementTimeout(d time.Duration)
 }
 
 // call SetDialFunc before Connect; the driver keeps the real hostname, so tls verification and sni survive the tunnel

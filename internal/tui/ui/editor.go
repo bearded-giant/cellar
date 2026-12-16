@@ -315,6 +315,11 @@ func (m Model) handleEditorScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.closeQueryTab()
 	case "ctrl+shift+s": // save-as/rename: always prompts, even on a bound buffer
 		return m.openSaveQueryAs()
+	// alt chords arrive esc-prefixed in legacy terminals, so these need no kitty fallback
+	case "alt+c":
+		return m.endTransaction(true)
+	case "alt+r":
+		return m.endTransaction(false)
 	// ctrl+enter needs the kitty keyboard protocol (wezterm et al.); legacy
 	// terminals deliver it as plain enter, so ctrl+r stays the fallback bind.
 	case "ctrl+enter", "ctrl+r":

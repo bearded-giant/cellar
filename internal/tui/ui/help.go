@@ -107,6 +107,7 @@ func (m Model) helpLines() []string {
 			{"ctrl+shift+y", "yank cursor line only (alt+y in legacy terminals)"},
 			{"ctrl+s / ctrl+shift+s", "save query / save as new name"},
 			{"ctrl+o", "saved + history picker"},
+			{"alt+c / alt+r", "commit / roll back the open transaction (postgres)"},
 			{"ctrl+space", "completion popup (auto-shows at 2+ chars)"},
 			{"ctrl+n / ctrl+p", "pick completion — then ↑/↓ move, tab accepts, esc dismisses"},
 			{"esc", "editor: back to tree · results: back to editor"},
@@ -121,7 +122,7 @@ func (m Model) helpLines() []string {
 		{"Global", [][2]string{
 			{"?", "toggle this help"},
 			{",", "settings (connections + browse screens)"},
-			{":", "command palette — backup, import, set/get, settings, quit"},
+			{":", "command palette — backup, import, set/get, settings, commit/rollback, quit"},
 		}},
 	}
 
