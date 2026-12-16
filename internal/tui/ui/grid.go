@@ -365,7 +365,9 @@ func (m Model) renderGridLines(width, height int, showTitle bool) []string {
 		return lines
 	}
 	if len(m.Browse.Columns) == 0 {
-		add("(no rows)", dim)
+		if !m.Browse.GridLoading {
+			add("(no rows)", dim)
+		}
 		return lines
 	}
 

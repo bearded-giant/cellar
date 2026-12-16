@@ -124,6 +124,8 @@ func (m Model) navigateTable(db, table, label, where, sort string, offset int) (
 	m.Browse.TableDB = db
 	m.Browse.Table = table
 	m.Browse.Label = label
+	// same reason as openTable: no rows of the table being left under the new name
+	m.Browse.Columns, m.Browse.Rows = nil, nil
 	m.Browse.Where = where
 	m.Browse.Sort = sort
 	m.Browse.Offset = offset

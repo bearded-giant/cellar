@@ -154,3 +154,22 @@ func TestCycleSort_CursorPastColumnsIsANoOp(t *testing.T) {
 		t.Error("sorting with the cursor past the column set must do nothing")
 	}
 }
+
+func TestChangingTable_DropsThePreviousTablesRows(t *testing.T) {
+	m := gridModel()
+	res, _ := m.openTable(treeNode{DB: "app", Table: "other", Label: "other", Kind: kindTable})
+	m = res.(Model)
+	if len(m.Browse.Rows) != 0 || len(m.Browse.Columns) != 0 {
+		t.Fatalf("rows of widgets still sit under %q: %v", m.Browse.Table, m.Browse.Rows)
+	}
+	res, _ = m.generateDelete()
+	if got := res.(Model).EditorContent; got != "" {
+		t.Errorf("a DELETE was built from another table's row: %q", got)
+	}
+
+	m = gridModel()
+	res, _ = m.navigateTable("app", "owners", "owners", "", "", 0)
+	if n := len(res.(Model).Browse.Rows); n != 0 {
+		t.Errorf("an FK jump kept %d rows of the table it left", n)
+	}
+}

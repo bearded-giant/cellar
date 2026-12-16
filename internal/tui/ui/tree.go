@@ -213,6 +213,8 @@ func (m Model) openTable(node treeNode) (tea.Model, tea.Cmd) {
 	m.Browse.TableDB = node.DB
 	m.Browse.Table = node.Table
 	m.Browse.Label = node.Label
+	// the last table's rows must not sit under the new name while it loads: d/o/s would act on them
+	m.Browse.Columns, m.Browse.Rows = nil, nil
 	m.Browse.Offset = 0
 	m.Browse.RowCursor = 0
 	m.Browse.PkColumns = nil
