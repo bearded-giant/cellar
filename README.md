@@ -69,6 +69,15 @@ cellar --add-connection --name "orders-prod" \
 
 The command runs to completion before the dial, so it can log into Vault, mint a lease, and print `mysql://user:pass@host:3306/orders`. The scheme of the URL it prints picks the driver, so the same setup works for a Postgres URL. Only the command string is written to `config.toml` — the resolved credentials live in memory for that session and never touch disk, which is the whole point over baking a temporary URL into the config. If the command fails or prints nothing, the connect is aborted and its stderr comes back as the error, so you can see what Vault complained about. cellar runs the command directly (no shell): it splits on whitespace and keeps single- or double-quoted arguments together, but pipes, `$VARS`, and `~` are not expanded. Make sure whatever env the command needs — Vault address, login token, etc. — is present in the shell you launch cellar from.
 
+It doesn't have to be Vault: any CLI that prints a URL works. For a Neon database, `neonctl connection-string` prints the direct (non-pooled) host with the role's password, so the connection keeps no password in `config.toml`:
+
+```bash
+cellar --add-connection --name "my-neon-db" --provider postgres --read-only \
+  --vault-command "neonctl connection-string --project-id <project id>"
+```
+
+You pay for it on every connect: cellar waits for `neonctl` to call the Neon API before it dials.
+
 ### SSH tunneling
 
 Toggle SSH in the add/edit form (`ctrl+s`) and fill in the bastion host, port, user, and either a private key or a password. cellar forwards the database connection through that bastion for the life of the session. For hosts you only reach through a wrapper — AWS SSM, for example — put the full command in the proxy-command field and cellar runs it instead of dialing directly. Passphrases and passwords are kept in memory only and never written to the config file.
