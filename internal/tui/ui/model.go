@@ -39,11 +39,12 @@ type Model struct {
 	ActiveTunnel      *helpers.Tunnel
 	ActiveDriver      drivers.Driver
 
-	SSHInputs       []textinput.Model
-	SSHFocusIdx     int
-	SSHEnabled      bool
-	PendingSSH      *models.Connection
-	SSHTunnelStatus string
+	SSHInputs        []textinput.Model
+	SSHFocusIdx      int
+	SSHEnabled       bool
+	PendingSSH       *models.Connection
+	sshEnabledOnOpen bool
+	SSHTunnelStatus  string
 
 	ConfirmType string
 	ConfirmData any

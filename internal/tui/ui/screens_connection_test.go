@@ -343,3 +343,57 @@ func TestSSHStaging_DefaultPortWhenBlank(t *testing.T) {
 func keyMsg(r rune) tea.KeyPressMsg {
 	return tea.KeyPressMsg{Code: r, Text: string(r)}
 }
+
+func TestConnForm_RejectsADuplicateName(t *testing.T) {
+	m := newTestModel()
+	m.Connections = []models.Connection{{Name: "prod", URL: "mysql://a"}, {Name: "stage", URL: "mysql://b"}}
+	m.Screen = types.ScreenAddConnection
+	m.ConnInputs[0].SetValue("prod")
+	m.ConnInputs[1].SetValue("mysql://c")
+	res, cmd := m.handleConnFormScreen(key(tea.KeyEnter))
+	if cmd != nil {
+		t.Error("a second connection named prod was saved")
+	}
+	if res.(Model).StatusMsg == "" {
+		t.Error("the form must say why it did not save")
+	}
+
+	// renaming stage onto prod is the same collision; keeping its own name is not
+	editing := m.Connections[1]
+	m.EditingConnection = &editing
+	m.Screen = types.ScreenEditConnection
+	if _, cmd := m.handleConnFormScreen(key(tea.KeyEnter)); cmd != nil {
+		t.Error("an edit renamed stage onto prod")
+	}
+	m.ConnInputs[0].SetValue("stage")
+	if _, cmd := m.handleConnFormScreen(key(tea.KeyEnter)); cmd == nil {
+		t.Error("an edit that keeps its own name must save")
+	}
+}
+
+func TestConnForm_ValidationShowsOnTheFormNotTheList(t *testing.T) {
+	m := newTestModel()
+	m.Screen = types.ScreenAddConnection
+	res, _ := m.handleConnFormScreen(key(tea.KeyEnter))
+	m = res.(Model)
+	if m.StatusMsg == "" || m.ConnectionError != "" {
+		t.Errorf("StatusMsg = %q, ConnectionError = %q", m.StatusMsg, m.ConnectionError)
+	}
+}
+
+func TestSSHScreen_EscRevertsTheToggle(t *testing.T) {
+	m := newTestModel()
+	m.Screen = types.ScreenAddConnection
+	res, _ := m.handleConnFormScreen(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	m = res.(Model)
+	m.SSHFocusIdx = sshToggleIdx
+	res, _ = m.handleSSHTunnelScreen(key(tea.KeyEnter))
+	m = res.(Model)
+	if !m.SSHEnabled {
+		t.Fatal("enter on the toggle should enable SSH")
+	}
+	res, _ = m.handleSSHTunnelScreen(key(tea.KeyEscape))
+	if res.(Model).SSHEnabled {
+		t.Error("esc kept a toggle the user canceled")
+	}
+}

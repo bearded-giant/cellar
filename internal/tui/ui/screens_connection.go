@@ -188,8 +188,13 @@ func (m Model) handleConnFormScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.ConnReadOnly = !m.ConnReadOnly
 			return m, nil
 		}
+		// the status bar is what the form shows; ConnectionError only renders on the list
 		if !m.connFormValid() {
-			m.ConnectionError = "Name required; URL or Vault Command required"
+			m.StatusMsg = "Error: name required; URL or Vault Command required"
+			return m, nil
+		}
+		if m.connNameTaken() {
+			m.StatusMsg = "Error: a connection with that name already exists"
 			return m, nil
 		}
 		m.Loading = true
@@ -209,6 +214,7 @@ func (m Model) handleConnFormScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.Cmds.TestConnection(conn)
 	case "ctrl+s":
 		m.populateSSHInputs(m.PendingSSH)
+		m.sshEnabledOnOpen = m.SSHEnabled
 		m.Screen = types.ScreenSSHTunnel
 		return m, nil
 	case "esc":
@@ -233,6 +239,20 @@ func (m Model) connFormValid() bool {
 	url := strings.TrimSpace(m.ConnInputs[1].Value())
 	vault := strings.TrimSpace(m.ConnInputs[4].Value())
 	return name != "" && (url != "" || vault != "")
+}
+
+// the name keys the saved entry and its state files: two entries sharing one are edited and deleted together
+func (m Model) connNameTaken() bool {
+	name := m.ConnInputs[0].Value()
+	if m.EditingConnection != nil && m.EditingConnection.Name == name {
+		return false
+	}
+	for _, c := range m.Connections {
+		if c.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // connInputIndex maps a ConnFocusIdx to the ConnInputs array index. Indices
@@ -351,6 +371,8 @@ func (m Model) handleSSHTunnelScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "esc":
+		// the toggle flips the live flag the form saves, so a cancel has to put it back
+		m.SSHEnabled = m.sshEnabledOnOpen
 		if m.EditingConnection != nil {
 			m.Screen = types.ScreenEditConnection
 		} else {
