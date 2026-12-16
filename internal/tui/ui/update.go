@@ -113,17 +113,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "ctrl+c":
+	if msg.String() == "ctrl+c" {
 		return m, tea.Quit // exit the program
-	case "ctrl+q":
-		// disconnect the live connection from anywhere (confirmed); no-op at the list
-		if m.ActiveDriver != nil || m.ActiveTunnel != nil {
-			return m.confirmDisconnect()
-		}
-		return m, nil
-	case "ctrl+g":
-		return m.openHelp() // help is reachable everywhere, incl. the editor text box
 	}
 
 	// the modal hides the list: keys must not act on it unseen or start a racing connect
@@ -135,6 +126,17 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.StatusMsg = "Connect canceled"
 		}
 		return m, nil
+	}
+
+	switch msg.String() {
+	case "ctrl+q":
+		// disconnect the live connection from anywhere (confirmed); no-op at the list
+		if m.ActiveDriver != nil || m.ActiveTunnel != nil {
+			return m.confirmDisconnect()
+		}
+		return m, nil
+	case "ctrl+g":
+		return m.openHelp() // help is reachable everywhere, incl. the editor text box
 	}
 
 	switch m.Screen {

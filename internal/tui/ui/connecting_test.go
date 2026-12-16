@@ -69,3 +69,11 @@ func TestStartingATestSupersedesTheOneInFlight(t *testing.T) {
 		t.Errorf("the earlier test still delivered %#v", msg)
 	}
 }
+
+func TestHelpChordIsInertWhileConnecting(t *testing.T) {
+	m := connectingModel()
+	next, _ := m.Update(tea.KeyPressMsg{Code: 'g', Mod: tea.ModCtrl})
+	if got := next.(Model).Screen; got != types.ScreenConnections {
+		t.Errorf("ctrl+g opened screen %v behind the connecting modal", got)
+	}
+}
