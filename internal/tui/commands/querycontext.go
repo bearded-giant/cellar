@@ -5,49 +5,47 @@ import (
 	"sync"
 )
 
-// the running query's cancel is held package-wide so the ui can cancel it
+// running queries' cancels are held package-wide so the ui can cancel them
 // without threading a handle through tea.Cmd signatures
 type queryHandle struct {
 	cancel context.CancelFunc
 }
 
+// a set, not one slot: loads in two tabs run at once, and a later one finishing must not orphan an earlier one
 var (
-	queryMu     sync.Mutex
-	activeQuery *queryHandle
+	queryMu       sync.Mutex
+	activeQueries = map[*queryHandle]struct{}{}
 )
 
-// StartQueryContext registers a cancellable context as the running query and
+// StartQueryContext registers a cancellable context as a running query and
 // returns it with a release func the command defers on completion. Releasing
 // also cancels, freeing the context's resources.
 func StartQueryContext() (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &queryHandle{cancel: cancel}
 	queryMu.Lock()
-	activeQuery = h
+	activeQueries[h] = struct{}{}
 	queryMu.Unlock()
 
 	release := func() {
 		cancel()
 		queryMu.Lock()
-		if activeQuery == h {
-			activeQuery = nil
-		}
+		delete(activeQueries, h)
 		queryMu.Unlock()
 	}
 	return ctx, release
 }
 
-// CancelRunningQuery cancels the in-flight query context, if any. Returns
-// whether a query was running.
+// CancelRunningQuery cancels every in-flight query context. Returns whether
+// any query was running.
 func CancelRunningQuery() bool {
 	queryMu.Lock()
-	h := activeQuery
-	activeQuery = nil
+	running := activeQueries
+	activeQueries = map[*queryHandle]struct{}{}
 	queryMu.Unlock()
 
-	if h == nil {
-		return false
+	for h := range running {
+		h.cancel()
 	}
-	h.cancel()
-	return true
+	return len(running) > 0
 }

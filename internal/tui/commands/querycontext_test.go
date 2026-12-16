@@ -105,3 +105,19 @@ func TestCapQueryRows(t *testing.T) {
 		t.Error("at-limit result must not flag truncation")
 	}
 }
+
+func TestCancelRunningQuery_ReachesAnEarlierQueryStillRunning(t *testing.T) {
+	ctx1, done1 := StartQueryContext()
+	defer done1()
+	_, done2 := StartQueryContext()
+	done2() // the later one finished first
+
+	if !CancelRunningQuery() {
+		t.Fatal("the first query is still running and must be cancellable")
+	}
+	select {
+	case <-ctx1.Done():
+	default:
+		t.Error("the first query's context must be canceled")
+	}
+}
