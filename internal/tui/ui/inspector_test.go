@@ -235,3 +235,20 @@ func TestInspector_ComposeOverBase(t *testing.T) {
 		t.Error("inspector title missing from composite")
 	}
 }
+
+func TestInspectorText_StripsTerminalControlCharacters(t *testing.T) {
+	var tab inspectorTab
+	raw := "CREATE VIEW v AS\r\nSELECT '\x1b[2J' AS x"
+	fillInspectorText(&tab, raw, nil)
+	if len(tab.lines) != 2 {
+		t.Fatalf("lines = %q", tab.lines)
+	}
+	for _, l := range tab.lines {
+		if strings.ContainsAny(l, "\x1b\r") {
+			t.Errorf("control character reached the screen: %q", l)
+		}
+	}
+	if tab.raw != raw {
+		t.Error("the yank text must stay byte-exact")
+	}
+}

@@ -171,7 +171,8 @@ func fillInspectorText(t *inspectorTab, text string, err error) {
 		t.lines = []string{"(empty)"}
 		return
 	}
-	t.lines = strings.Split(text, "\n")
+	// definitions are server text: a comment or literal in one can carry terminal escapes
+	t.lines = strings.Split(printable(strings.ReplaceAll(text, "\r\n", "\n"), true), "\n")
 }
 
 // metaLines renders LoadMeta rows (row 0 = header) as aligned text lines.
