@@ -44,7 +44,7 @@ Connections are saved to `~/.config/cellar/config.toml`. Mark a connection read-
 
 A connect that goes nowhere gives up after 10 seconds instead of hanging (set `connect_timeout` in a Postgres URL or `timeout` in a MySQL one to change that), and `esc` cancels one in progress.
 
-Once the list grows past a screenful it scrolls, and `/` filters it live by name or host — the same muscle memory as filtering the schema tree. `K`/`J` reorder entries, `t` test-connects, `D` duplicates.
+Once the list grows past a screenful it scrolls, and `/` filters it live by name or host — the same muscle memory as filtering the schema tree. `K`/`J` reorder entries, `t` test-connects, `D` duplicates. Names are unique: the form won't save a second connection under a name that's taken, because the name is also what a connection's saved queries, buffers and history hang off.
 
 On Postgres you can set a default schema (the form's `Schema` field, or `--schema` on the CLI). When set, cellar auto-expands that schema and drops the cursor on it when you connect, so you land in its tables instead of `hdb_catalog`/`information_schema`. It doesn't hide the other schemas — they're still there, just collapsed.
 
@@ -91,7 +91,7 @@ Neon works with the connection string from its console as is, `channel_binding=r
 
 `enter` on a connection opens the browser: schema tree on the left, results grid on the right. Tables show as `•`, views as `◇`, each in their own group. Pick one to load its first page, then page, scroll, sort, and filter from the grid. Press `i` on anything — a tree node or the open table — and a floating inspector pops up with its columns, indexes, foreign keys, and full DDL (or the view's definition), each a tab, `y` to copy the lot. That inspector is the fastest way to answer "what's actually on this table" without leaving your spot.
 
-Press `e` for the SQL editor. It keeps the schema tree beside you as a sidebar (`ctrl+b` hides it; `tab` cycles sidebar → editor → results, `shift+tab` cycles backwards, and `enter` on a table in the sidebar types its name into your query, quoted if the dialect needs it). `ctrl+enter` runs the statement under the cursor, `ctrl+shift+enter` runs the whole buffer statement by statement. Queries run async — `esc` cancels a slow one instead of you killing the app.
+Press `e` for the SQL editor. It keeps the schema tree beside you as a sidebar (`ctrl+b` hides it; `tab` cycles sidebar → editor → results, `shift+tab` cycles backwards, and `enter` on a table in the sidebar types its name into your query, quoted if the dialect needs it). `ctrl+enter` runs the statement under the cursor (park the cursor at the end of a line that closes with `;` and that's the statement you just finished, not the one below), `ctrl+shift+enter` runs the whole buffer statement by statement. Queries run async — `esc` cancels a slow one instead of you killing the app.
 
 Long cell value clipped in the grid? `v` floats a wrapped, scrollable peek over the grid; `V` opens the full-screen viewer; `w` toggles full-width cells inline. Query results (not table pages) can also flip to a JSON view with `J` or export to CSV/JSON with `x`.
 

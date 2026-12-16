@@ -56,7 +56,7 @@ When switching tabs you must sync the live mirror back into the slice **before**
 
 Two guards keep a late result from landing in the wrong place. Use them for any new async work:
 
-- **Session**: `Commands.scoped(...)` ties a command to the connection session it was created in; `Commands.NewSession()` (connect start, cancel, disconnect) makes every older command drop its result. Wrap every factory that touches a driver or per-connection file.
+- **Session**: `Commands.scoped(...)` ties a command to the connection session it was created in; `Commands.NewSession()` (connect start, cancel, disconnect, the start of a connection or SSH test) makes every older command drop its result. The check runs on the worker goroutine, so a result can still be queued behind a disconnect: a handler that writes into browse state must tolerate the reset one. Wrap every factory that touches a driver or per-connection file.
 - **Tab**: table loads go through `Model.loadTableCmd`, which tags results with the tab's `LoadID` (rows) or `NavID` (PK/FK) as a `tabMsg`. `handleTabMsg` delivers to the active mirror or the background snapshot, and drops a result no tab is waiting for. Do not call `Cmds.LoadRecords` directly from the UI.
 
 ### Persistence
@@ -87,5 +87,9 @@ The scan is a guard against accidents, not a boundary: a function call can still
 - Comments referencing "the tview app" are legacy: `config.toml` is kept byte-compatible with a former tview-based writer (e.g. never persisting SSH port `"22"`). The current code is Bubble Tea only — treat those comments as config-compat notes, not live code.
 - SSH has two shapes in `helpers.Tunnel`: an in-process dialer (`OpenSSHDialer`, used by drivers implementing `ContextDialer`, keeps the real hostname for TLS and SNI) and a loopback port forward with a rewritten URL (`OpenTunnelForURL`, everything else). Both redial a dropped bastion session in `Tunnel.DialContext`.
 - UI-built SQL must quote identifiers with `Model.quoteIdent` / `quotedTable`; bare names break on mixed-case and reserved-word columns.
+- `EditorContent` lags the text box while the editor is on screen or under a modal opened over it. `Model.editorLive()` says when `EditorArea` is the truth; anything that persists or appends to the buffer goes through `syncActiveQueryTab` or checks it first.
+- Changing the browse table (`openTable`, `navigateTable`) clears `Rows` and `Columns` before the load: row actions must never see one table's rows under another's name.
+- `commands.CancelRunningQuery` cancels every running query (a set, not one slot), since loads in two tabs run at once.
+- Grid mouse hit-testing (`mouse.go`) must use the same column widths and row window as `renderGridLines`; change them together.
 - Persisted files are written with `helpers.WriteFileAtomic` (temp file + rename, 0600), never `os.WriteFile` or `os.Create`.
 - The kitty keyboard protocol drives the good keybindings (`ctrl+enter`, `ctrl+]`/`ctrl+[`); everything has a legacy fallback (`ctrl+r`, `ctrl+pgup/pgdn`). Don't add a chord without a fallback.
