@@ -105,9 +105,10 @@ func (m Model) mouseClick(x, y int) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	gx := x - (treeW + 1)
-	widths := colWidths(m.Browse.Columns, m.Browse.Rows, maxCellWidth)
+	// same widths and row window renderGridLines draws, or the click lands on a neighbor
+	widths := colWidths(m.Browse.Columns, m.Browse.Rows, min(m.cellCap(), gridW))
 	cs, ce := visibleColsForCursor(widths, m.Browse.ColCursor, gridW)
-	dataStart, dataEnd := visibleWindow(m.Browse.gridRowCount(), m.Browse.RowCursor, bodyH-4)
+	dataStart, dataEnd := visibleWindow(m.Browse.gridRowCount(), m.Browse.RowCursor, max(bodyH-5, 1))
 	if row, col, ok := gridHitTest(y, gx, widths, cs, ce, dataStart, dataEnd-dataStart); ok {
 		m.Browse.RowCursor = row
 		m.Browse.ColCursor = col
@@ -116,12 +117,12 @@ func (m Model) mouseClick(x, y int) (tea.Model, tea.Cmd) {
 }
 
 // gridHitTest maps a click within the grid pane (pane-line y, pane-x gx) to a
-// (dataRow, col). Grid lines: 0 title, 1 header, 2 rule, 3.. data rows.
+// (dataRow, col). Grid lines: 0 title, 1 rule, 2 header, 3 rule, 4.. data rows.
 func gridHitTest(y, gx int, widths []int, cs, ce, dataStart, dataCount int) (row, col int, ok bool) {
-	if y < 3 {
+	if y < 4 {
 		return 0, 0, false
 	}
-	row = dataStart + (y - 3)
+	row = dataStart + (y - 4)
 	if row < dataStart || row >= dataStart+dataCount {
 		return 0, 0, false
 	}

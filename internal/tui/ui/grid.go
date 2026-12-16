@@ -386,7 +386,8 @@ func (m Model) renderGridLines(width, height int, showTitle bool) []string {
 		return lines
 	}
 
-	widths := colWidths(m.Browse.Columns, m.Browse.Rows, m.cellCap())
+	// the cap follows the terminal width; the pane is narrower once the sidebar is up
+	widths := colWidths(m.Browse.Columns, m.Browse.Rows, min(m.cellCap(), width))
 	cs, ce := visibleColsForCursor(widths, m.Browse.ColCursor, width)
 
 	add(strings.Repeat("─", width), dim) // top border of the column header
