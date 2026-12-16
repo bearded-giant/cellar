@@ -246,8 +246,8 @@ func closeSession(driver drivers.Driver, tunnel *helpers.Tunnel) tea.Cmd {
 }
 
 func (m Model) handleDatabasesLoadedMsg(msg types.DatabasesLoadedMsg) (tea.Model, tea.Cmd) {
-	// the session check runs on the worker, so a result can still be queued behind a disconnect
-	if m.ActiveDriver == nil {
+	// the session check runs on the worker, so a result can still be queued behind the disconnect that reset this state
+	if m.Browse.Expanded == nil {
 		return m, nil
 	}
 	if msg.Err != nil {
