@@ -434,3 +434,25 @@ func TestSplitCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestConnect_CanceledAttemptDropsResolveError(t *testing.T) {
+	c := &Commands{DriverFor: func(string) drivers.Driver { return nil }}
+	cmd := c.Connect(models.Connection{Name: "x", URL: "bogus://x", Provider: "bogus"})
+	c.NewSession()
+	if msg := cmd(); msg != nil {
+		t.Errorf("a canceled connect delivered %#v", msg)
+	}
+}
+
+func TestTestConnection_SupersededResultIsDropped(t *testing.T) {
+	c := &Commands{DriverFor: func(string) drivers.Driver { return &stubDriver{} }}
+	conn := models.Connection{Name: "a", URL: "mysql://root@127.0.0.1:3306/app", Provider: drivers.DriverMySQL}
+	if _, ok := c.TestConnection(conn)().(types.TestResultMsg); !ok {
+		t.Fatal("a current test must deliver its result")
+	}
+	cmd := c.TestConnection(conn)
+	c.NewSession()
+	if msg := cmd(); msg != nil {
+		t.Errorf("a superseded test delivered %#v", msg)
+	}
+}

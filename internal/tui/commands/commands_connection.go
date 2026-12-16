@@ -198,6 +198,10 @@ func (c *Commands) Connect(conn models.Connection) tea.Cmd {
 	return func() tea.Msg {
 		url, provider, driver, err := c.resolveTarget(context.Background(), conn)
 		if err != nil {
+			// a canceled attempt must not report its failure into the next one
+			if c.session.Load() != gen {
+				return nil
+			}
 			return types.ConnectedMsg{Connection: conn, Err: err}
 		}
 
@@ -229,7 +233,7 @@ func (c *Commands) Connect(conn models.Connection) tea.Cmd {
 }
 
 func (c *Commands) TestConnection(conn models.Connection) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		start := time.Now()
 		url, provider, driver, err := c.resolveTarget(context.Background(), conn)
 		if err != nil {
@@ -252,11 +256,11 @@ func (c *Commands) TestConnection(conn models.Connection) tea.Cmd {
 			return types.TestResultMsg{Err: err}
 		}
 		return types.TestResultMsg{Success: true, Latency: time.Since(start)}
-	}
+	})
 }
 
 func (c *Commands) TestSSH(conn models.Connection) tea.Cmd {
-	return func() tea.Msg {
+	return c.scoped(func() tea.Msg {
 		sshCfg, err := sshConfigFromConnection(conn)
 		if err != nil {
 			return types.SSHTestMsg{Err: err}
@@ -273,7 +277,7 @@ func (c *Commands) TestSSH(conn models.Connection) tea.Cmd {
 		}
 		_ = tunnel.Close()
 		return types.SSHTestMsg{}
-	}
+	})
 }
 
 // a driver that can dial through the ssh client keeps its url; the others get one rewritten to a loopback forward

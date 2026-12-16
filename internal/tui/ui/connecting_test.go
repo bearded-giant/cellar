@@ -58,3 +58,14 @@ func TestEscCancelsConnecting(t *testing.T) {
 		t.Error("canceling a connect must not drop unrelated commands")
 	}
 }
+
+func TestStartingATestSupersedesTheOneInFlight(t *testing.T) {
+	m := newTestModel()
+	m.Connections = []models.Connection{{Name: "a", Provider: "bogus"}}
+	m.Screen = types.ScreenConnections
+	inFlight := m.Cmds.TestConnection(m.Connections[0])
+	m.Update(namedKey("t"))
+	if msg := inFlight(); msg != nil {
+		t.Errorf("the earlier test still delivered %#v", msg)
+	}
+}

@@ -73,6 +73,7 @@ func (m Model) handleConnectionsScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.TestResult = ""
 			m.TestReturnScreen = types.ScreenConnections
 			m.Screen = types.ScreenTestConnection
+			m.Cmds.NewSession() // an earlier test still in flight must not answer for this one
 			return m, m.Cmds.TestConnection(conn)
 		}
 	case ",":
@@ -204,6 +205,7 @@ func (m Model) handleConnFormScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.TestReturnScreen = m.Screen
 		m.Screen = types.ScreenTestConnection
 		conn := m.convertCurrentInputsToConnection(m.ConnInputs, ActionTest)
+		m.Cmds.NewSession()
 		return m, m.Cmds.TestConnection(conn)
 	case "ctrl+s":
 		m.populateSSHInputs(m.PendingSSH)
@@ -331,6 +333,7 @@ func (m Model) handleSSHTunnelScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.SSHTunnelStatus = "testing..."
+		m.Cmds.NewSession()
 		return m, m.Cmds.TestSSH(*staged)
 	case "enter":
 		if m.SSHFocusIdx == sshToggleIdx {
