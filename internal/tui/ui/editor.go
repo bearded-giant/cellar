@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
@@ -724,9 +725,9 @@ func (m Model) handleQueryExecutedMsg(msg types.QueryExecutedMsg) (tea.Model, te
 		m.Browse.Rows = pageOf(m.Browse.QueryRows, 0, m.Browse.Limit) // paged in-memory
 		m.refreshJSONView()
 		if msg.Truncated {
-			m.StatusMsg = fmt.Sprintf("Query OK — first %d rows (capped; QueryRowLimit in config raises it)", m.Browse.Total)
+			m.StatusMsg = fmt.Sprintf("Query OK — first %d rows%s (capped; QueryRowLimit in config raises it)", m.Browse.Total, elapsedSuffix(msg.Elapsed))
 		} else {
-			m.StatusMsg = fmt.Sprintf("Query OK — %d rows", m.Browse.Total)
+			m.StatusMsg = fmt.Sprintf("Query OK — %d rows%s", m.Browse.Total, elapsedSuffix(msg.Elapsed))
 		}
 		// only from the editor itself: a modal opened while the plan ran keeps the screen
 		if msg.Plan && inEditor {
@@ -743,8 +744,19 @@ func (m Model) handleQueryExecutedMsg(msg types.QueryExecutedMsg) (tea.Model, te
 	if info == "" {
 		info = "OK"
 	}
-	m.StatusMsg = "DML: " + info
+	m.StatusMsg = "DML: " + info + elapsedSuffix(msg.Elapsed)
 	return m, nil
+}
+
+func elapsedSuffix(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	unit := time.Millisecond
+	if d < time.Millisecond {
+		unit = time.Microsecond
+	}
+	return " in " + d.Round(unit).String()
 }
 
 // queryStatusLine reports the last execution status (e.g. "Query OK — 2 rows"),

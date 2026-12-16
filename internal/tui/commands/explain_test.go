@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/bearded-giant/cellar/internal/tui/types"
 )
@@ -48,5 +49,39 @@ func TestExplain_NeedsADriverThatCanExplain(t *testing.T) {
 	msg := (&Commands{}).Explain(&stubDriver{}, "SELECT 1", false, false)().(types.QueryExecutedMsg)
 	if msg.Err == nil || !msg.Plan {
 		t.Errorf("msg = %+v, want an error on a driver without Explain", msg)
+	}
+}
+
+type slowDriver struct{ *explainDriver }
+
+const slowDriverDelay = 2 * time.Millisecond
+
+func (d slowDriver) ExecuteQuery(ctx context.Context, q string, limit int) ([][]string, int, error) {
+	time.Sleep(slowDriverDelay)
+	return d.explainDriver.ExecuteQuery(ctx, q, limit)
+}
+
+func (d slowDriver) ExecuteDMLStatement(ctx context.Context, q string) (string, error) {
+	time.Sleep(slowDriverDelay)
+	return d.explainDriver.ExecuteDMLStatement(ctx, q)
+}
+
+func (d slowDriver) Explain(ctx context.Context, q string, analyze bool) ([]string, error) {
+	time.Sleep(slowDriverDelay)
+	return d.explainDriver.Explain(ctx, q, analyze)
+}
+
+func TestQueryResults_ReportHowLongTheDriverTook(t *testing.T) {
+	c := &Commands{}
+	d := slowDriver{&explainDriver{stubDriver: &stubDriver{queryRows: [][]string{{"x"}}}}}
+	results := map[string]types.QueryExecutedMsg{
+		"select":  c.RunQuery(d, "SELECT 1", false, "")().(types.QueryExecutedMsg),
+		"dml":     c.RunQuery(d, "UPDATE t SET x = 1", false, "")().(types.QueryExecutedMsg),
+		"explain": c.Explain(d, "SELECT 1", false, false)().(types.QueryExecutedMsg),
+	}
+	for name, msg := range results {
+		if msg.Err != nil || msg.Elapsed < slowDriverDelay {
+			t.Errorf("%s: err=%v elapsed=%v, want at least %v", name, msg.Err, msg.Elapsed, slowDriverDelay)
+		}
 	}
 }

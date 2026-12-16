@@ -1,6 +1,8 @@
 package types
 
 import (
+	"time"
+
 	"github.com/bearded-giant/cellar/internal/state"
 	"github.com/bearded-giant/cellar/models"
 )
@@ -124,5 +126,6 @@ type QueryExecutedMsg struct {
 	Truncated bool // hit the query_row_limit cap; Rows hold the first Total
 	Plan      bool // Rows are an explain plan, one line per row
 	Info      string
+	Elapsed   time.Duration // the driver call alone
 	Err       error
 }

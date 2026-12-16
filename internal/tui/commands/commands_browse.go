@@ -349,16 +349,19 @@ func (c *Commands) RunQuery(driver drivers.Driver, query string, readOnly bool, 
 				return types.QueryExecutedMsg{Query: query, Err: err}
 			}
 		}
+		start := time.Now()
 		if isSelectQuery(query) {
 			limit := c.queryRowLimit()
 			rows, total, err := driver.ExecuteQuery(ctx, query, limit)
+			elapsed := time.Since(start)
 			rows, total, truncated := capQueryRows(rows, total, limit)
 			recordHistory(connIdent, query)
-			return types.QueryExecutedMsg{Query: query, IsSelect: true, Rows: rows, Total: total, Truncated: truncated, Err: err}
+			return types.QueryExecutedMsg{Query: query, IsSelect: true, Rows: rows, Total: total, Truncated: truncated, Elapsed: elapsed, Err: err}
 		}
 		info, err := driver.ExecuteDMLStatement(ctx, query)
+		elapsed := time.Since(start)
 		recordHistory(connIdent, query)
-		return types.QueryExecutedMsg{Query: query, Info: info, Err: err}
+		return types.QueryExecutedMsg{Query: query, Info: info, Elapsed: elapsed, Err: err}
 	})
 }
 
@@ -378,7 +381,9 @@ func (c *Commands) Explain(driver drivers.Driver, query string, analyze, readOnl
 		}
 		ctx, done := StartQueryContext()
 		defer done()
+		start := time.Now()
 		lines, err := explainer.Explain(ctx, query, analyze)
+		msg.Elapsed = time.Since(start)
 		msg.Err = err
 		msg.Rows = [][]string{{"QUERY PLAN"}}
 		for _, line := range lines {

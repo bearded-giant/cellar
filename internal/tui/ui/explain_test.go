@@ -3,6 +3,7 @@ package ui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -93,5 +94,25 @@ func TestPalette_Explain(t *testing.T) {
 	}
 	if next, cmd, _ := c.run(browseModel(), nil); cmd != nil || next.QueryRunning {
 		t.Error(":explain outside the editor must not run anything")
+	}
+}
+
+func TestQueryExecuted_StatusCarriesTheDuration(t *testing.T) {
+	cases := []struct {
+		msg  types.QueryExecutedMsg
+		want string
+	}{
+		{types.QueryExecutedMsg{IsSelect: true, Rows: [][]string{{"x"}, {"1"}}, Elapsed: 13 * time.Millisecond}, "Query OK — 1 rows in 13ms"},
+		{types.QueryExecutedMsg{IsSelect: true, Rows: [][]string{{"x"}, {"1"}}, Truncated: true, Elapsed: 1234 * time.Millisecond}, "Query OK — first 1 rows in 1.234s (capped; QueryRowLimit in config raises it)"},
+		{types.QueryExecutedMsg{Info: "2 rows affected", Elapsed: 400 * time.Microsecond}, "DML: 2 rows affected in 400µs"},
+		{types.QueryExecutedMsg{IsSelect: true, Rows: [][]string{{"x"}, {"1"}}}, "Query OK — 1 rows"},
+	}
+	for _, c := range cases {
+		m := editorWithUnrunText(t)
+		m.QueryRunning = true
+		res, _ := m.handleQueryExecutedMsg(c.msg)
+		if got := res.(Model).StatusMsg; got != c.want {
+			t.Errorf("StatusMsg = %q, want %q", got, c.want)
+		}
 	}
 }
