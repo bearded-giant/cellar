@@ -246,11 +246,19 @@ func closeSession(driver drivers.Driver, tunnel *helpers.Tunnel) tea.Cmd {
 }
 
 func (m Model) handleDatabasesLoadedMsg(msg types.DatabasesLoadedMsg) (tea.Model, tea.Cmd) {
+	// the session check runs on the worker, so a result can still be queued behind a disconnect
+	if m.ActiveDriver == nil {
+		return m, nil
+	}
 	if msg.Err != nil {
 		m.Browse.GridErr = "Error loading databases: " + msg.Err.Error()
 		return m, nil
 	}
 	m.Browse.Databases = msg.Databases
+	// a tab opened before this landed copied the empty list
+	for i := range m.Tabs {
+		m.Tabs[i].Databases = msg.Databases
+	}
 
 	// Land the user on tables: auto-expand the connection's database (or the
 	// sole database) and kick its table load.
