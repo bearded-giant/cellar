@@ -114,7 +114,7 @@ type Model struct {
 	CellViewLines  []string
 	CellViewScroll int
 	CellViewCol    string
-	CellViewPlan   bool // the lines are a whole explain plan, not one cell
+	CellViewTitle  string // set when the lines are a whole text (plan, notices), not one cell
 
 	// Peek is the floating cell popup composited over the browse/editor grid
 	// (v); PeekRaw pins the source cell's value so y copies it even though the

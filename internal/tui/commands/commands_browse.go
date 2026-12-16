@@ -356,13 +356,20 @@ func (c *Commands) RunQuery(driver drivers.Driver, query string, readOnly bool, 
 			elapsed := time.Since(start)
 			rows, total, truncated := capQueryRows(rows, total, limit)
 			recordHistory(connIdent, query)
-			return types.QueryExecutedMsg{Query: query, IsSelect: true, Rows: rows, Total: total, Truncated: truncated, Elapsed: elapsed, Err: err}
+			return types.QueryExecutedMsg{Query: query, IsSelect: true, Rows: rows, Total: total, Truncated: truncated, Elapsed: elapsed, Notices: notices(driver), Err: err}
 		}
 		info, err := driver.ExecuteDMLStatement(ctx, query)
 		elapsed := time.Since(start)
 		recordHistory(connIdent, query)
-		return types.QueryExecutedMsg{Query: query, Info: info, Elapsed: elapsed, Err: err}
+		return types.QueryExecutedMsg{Query: query, Info: info, Elapsed: elapsed, Notices: notices(driver), Err: err}
 	})
+}
+
+func notices(driver drivers.Driver) []string {
+	if n, ok := driver.(drivers.Noticer); ok {
+		return n.Notices()
+	}
+	return nil
 }
 
 // the read-only scan runs for a plain explain too: the statement text still reaches the wire
@@ -384,6 +391,7 @@ func (c *Commands) Explain(driver drivers.Driver, query string, analyze, readOnl
 		start := time.Now()
 		lines, err := explainer.Explain(ctx, query, analyze)
 		msg.Elapsed = time.Since(start)
+		msg.Notices = notices(driver)
 		msg.Err = err
 		msg.Rows = [][]string{{"QUERY PLAN"}}
 		for _, line := range lines {

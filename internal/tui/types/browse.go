@@ -127,5 +127,6 @@ type QueryExecutedMsg struct {
 	Plan      bool // Rows are an explain plan, one line per row
 	Info      string
 	Elapsed   time.Duration // the driver call alone
+	Notices   []string      // what the server said beside the result
 	Err       error
 }

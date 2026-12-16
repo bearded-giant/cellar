@@ -1,12 +1,14 @@
 package ui
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/bearded-giant/cellar/drivers"
 	"github.com/bearded-giant/cellar/internal/tui/types"
 )
 
@@ -42,8 +44,8 @@ func TestPlanResult_OpensTheViewer(t *testing.T) {
 	res, _ := m.Update(planMsg())
 	m = res.(Model)
 
-	if m.Screen != types.ScreenCellView || !m.CellViewPlan {
-		t.Fatalf("screen=%v plan=%v, want the full-screen viewer in plan mode", m.Screen, m.CellViewPlan)
+	if m.Screen != types.ScreenCellView || m.CellViewTitle != "Query plan" {
+		t.Fatalf("screen=%v plan=%v, want the full-screen viewer in plan mode", m.Screen, m.CellViewTitle)
 	}
 	if len(m.CellViewLines) != 2 || m.CellViewLines[1] != "  Filter: (x = 1)" {
 		t.Errorf("lines = %q, want every plan line with its indent", m.CellViewLines)
@@ -61,7 +63,7 @@ func TestPlanResult_OpensTheViewer(t *testing.T) {
 		t.Fatalf("esc left the viewer on screen %v, want the editor", m.Screen)
 	}
 	res, _ = m.openCellView()
-	if res.(Model).CellViewPlan {
+	if res.(Model).CellViewTitle != "" {
 		t.Error("a cell opened after a plan must not be shown as a plan")
 	}
 }
@@ -114,5 +116,70 @@ func TestQueryExecuted_StatusCarriesTheDuration(t *testing.T) {
 		if got := res.(Model).StatusMsg; got != c.want {
 			t.Errorf("StatusMsg = %q, want %q", got, c.want)
 		}
+	}
+}
+
+type noticeDriver struct {
+	drivers.Driver
+	notices []string
+}
+
+func (d noticeDriver) Notices() []string { return d.notices }
+
+func TestQueryExecuted_StatusShowsTheNotice(t *testing.T) {
+	long := "NOTICE: " + strings.Repeat("x", 200)
+	cases := []struct {
+		msg  types.QueryExecutedMsg
+		want string
+	}{
+		{types.QueryExecutedMsg{Info: "OK", Notices: []string{`NOTICE: table "t" does not exist, skipping`}}, `DML: OK — NOTICE: table "t" does not exist, skipping`},
+		{types.QueryExecutedMsg{Info: "OK", Notices: []string{"NOTICE: one", "NOTICE: two"}}, "DML: OK — alt+n shows all — NOTICE: one"},
+		{types.QueryExecutedMsg{Info: "OK", Notices: []string{"WARNING: w\nHINT: h"}}, "DML: OK — alt+n shows all — WARNING: w"},
+		{types.QueryExecutedMsg{IsSelect: true, Rows: [][]string{{"x"}, {"1"}}, Notices: []string{"NOTICE: one"}}, "Query OK — 1 rows — NOTICE: one"},
+		{types.QueryExecutedMsg{Err: errors.New("boom"), Notices: []string{"NOTICE: before the error"}}, "Query failed — NOTICE: before the error"},
+		{types.QueryExecutedMsg{Info: "OK", Notices: []string{long}}, "DML: OK — " + truncateRunes(long, noticeStatusWidth)},
+	}
+	for _, c := range cases {
+		m := editorWithUnrunText(t)
+		m.QueryRunning = true
+		res, _ := m.handleQueryExecutedMsg(c.msg)
+		if got := res.(Model).StatusMsg; got != c.want {
+			t.Errorf("StatusMsg = %q, want %q", got, c.want)
+		}
+	}
+}
+
+func TestNoticesKey_OpensTheViewer(t *testing.T) {
+	m := editorWithUnrunText(t)
+	res, _ := m.Update(altKey('n'))
+	if got := res.(Model); got.Screen != types.ScreenEditor || got.StatusMsg != "No notices from the last statement" {
+		t.Errorf("no notices: screen=%v status=%q", got.Screen, got.StatusMsg)
+	}
+
+	m.ActiveDriver = noticeDriver{Driver: &drivers.SQLite{}, notices: []string{"NOTICE: one", "WARNING: two\nHINT: three"}}
+	res, _ = m.Update(altKey('n'))
+	got := res.(Model)
+	if got.Screen != types.ScreenCellView || got.CellViewTitle != "Notices" {
+		t.Fatalf("screen=%v title=%q, want the viewer on the notices", got.Screen, got.CellViewTitle)
+	}
+	if want := []string{"NOTICE: one", "WARNING: two", "HINT: three"}; strings.Join(got.CellViewLines, "|") != strings.Join(want, "|") {
+		t.Errorf("lines = %q, want %q", got.CellViewLines, want)
+	}
+	res, _ = got.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if res.(Model).Screen != types.ScreenEditor {
+		t.Errorf("esc left the viewer on screen %v, want the editor", res.(Model).Screen)
+	}
+
+	c := lookupPaletteCommand("notices")
+	if c == nil {
+		t.Fatal("no :notices command")
+	}
+	if next, _, keep := c.run(m, nil); keep || next.Screen != types.ScreenCellView {
+		t.Errorf(":notices: keep=%v screen=%v", keep, next.Screen)
+	}
+	browse := browseModel()
+	browse.ActiveDriver = m.ActiveDriver
+	if next, _, _ := c.run(browse, nil); next.Screen == types.ScreenCellView {
+		t.Error(":notices outside the editor must not open the viewer")
 	}
 }

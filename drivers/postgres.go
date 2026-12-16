@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,6 +44,11 @@ type Postgres struct {
 	sessionUsed time.Time
 	// read by the UI on every render, so it must not wait on mu
 	txStatus atomic.Int32
+
+	// not mu: a notice can arrive while sessionConn holds it for a ping
+	noticeMu  sync.Mutex
+	notices   []string
+	sessionPg atomic.Pointer[pgconn.PgConn]
 }
 
 const (
@@ -53,6 +59,8 @@ const (
 	pgSessionIdleCheck       = 5 * time.Second
 	pgCancelGrace            = 5 * time.Second
 	pgCountEstimateThreshold = 1_000_000
+	// a loop that raises on every row must not grow the list without bound
+	pgMaxNotices = 1000
 )
 
 var ErrTransactionLost = errors.New("connection lost: the open transaction was rolled back, statement not run")
@@ -110,6 +118,7 @@ func (db *Postgres) Connect(urlstr string) error {
 			return []string{host}, nil
 		}
 	}
+	cfg.OnNotice = db.onNotice
 	pool := db.open(cfg)
 
 	// sslmode=prefer may try twice (TLS, then plain), each bounded by ConnectTimeout
@@ -471,6 +480,12 @@ func (db *Postgres) sessionConn(ctx context.Context) (*sql.Conn, error) {
 			}
 		}
 		db.session = conn
+		_ = conn.Raw(func(dc any) error {
+			if c, ok := dc.(*stdlib.Conn); ok {
+				db.sessionPg.Store(c.Conn().PgConn())
+			}
+			return nil
+		})
 	}
 	db.sessionUsed = time.Now()
 	return db.session, nil
@@ -493,6 +508,9 @@ func (db *Postgres) withSession(ctx context.Context, fn func(*sql.Conn) error) e
 		if err != nil {
 			return err
 		}
+		db.noticeMu.Lock()
+		db.notices = nil
+		db.noticeMu.Unlock()
 		err = fn(conn)
 		if attempt == 0 && (errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone)) {
 			db.mu.Lock()
@@ -552,6 +570,36 @@ func pgPlanLines(ctx context.Context, conn *sql.Conn, explain string) ([]string,
 		lines = append(lines, line)
 	}
 	return lines, rows.Err()
+}
+
+// the editor session only: a browse load on the pool is not the statement the user ran
+func (db *Postgres) onNotice(pc *pgconn.PgConn, n *pgconn.Notice) {
+	if pc != db.sessionPg.Load() {
+		return
+	}
+	db.noticeMu.Lock()
+	defer db.noticeMu.Unlock()
+	switch {
+	case len(db.notices) > pgMaxNotices:
+		return
+	case len(db.notices) == pgMaxNotices:
+		db.notices = append(db.notices, "(more notices followed, not kept)")
+		return
+	}
+	text := n.Severity + ": " + n.Message
+	if n.Detail != "" {
+		text += "\nDETAIL: " + n.Detail
+	}
+	if n.Hint != "" {
+		text += "\nHINT: " + n.Hint
+	}
+	db.notices = append(db.notices, text)
+}
+
+func (db *Postgres) Notices() []string {
+	db.noticeMu.Lock()
+	defer db.noticeMu.Unlock()
+	return slices.Clone(db.notices)
 }
 
 func connTxStatus(conn *sql.Conn) byte {

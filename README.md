@@ -94,6 +94,10 @@ You don't have to type the ending either: `alt+c` commits and `alt+r` rolls back
 
 To see how Postgres will run a statement, put the cursor in it and press `alt+e`: the plan opens full screen, where it scrolls, `y` copies it and `esc` goes back to the editor with the same plan in the results grid. `alt+a` is the `EXPLAIN (ANALYZE, BUFFERS)` version, with real row counts, timings and buffer hits. That one runs the statement, so cellar rolls it back afterwards and an `UPDATE` or `DELETE` you analyze changes nothing. If you already have a transaction open, only the analyzed statement is undone and your transaction stays as it was. A rollback can't take back everything, though: sequences keep the values they handed out, and the statement holds its locks while it runs. `:explain` and `:explain analyze` do the same from the command palette. On a read-only connection a statement that writes is refused before it's sent, plan or not.
 
+Postgres often has more to say than the result: a `RAISE NOTICE` from a function, the `skipping` note of a `DROP ... IF EXISTS`, the progress lines of `VACUUM VERBOSE`. The status line under the editor shows the first of them next to the row count and how long the statement took, and `alt+n` (or `:notices`) opens the whole list full screen, where `y` copies it. It works while a statement is still running too, so a long `DO` block can tell you where it is. Only what your own statements raise is kept; browsing a table never adds to it.
+
+Cells show the text Postgres itself writes, the same as `psql`: a `timestamptz` in the session's time zone (a `SET TIME ZONE` in the editor changes what you see), dates without a clock time, floats without Go's `1e+06`.
+
 One catch: all of that assumes cellar is talking to Postgres itself. Behind a transaction-mode pooler (PgBouncer, or Neon's `-pooler` host) the server side of the connection gets handed to another client between statements, so `SET` and temp tables only last until the current transaction ends. `BEGIN` ... `COMMIT` across runs still works. If you lean on session state, point cellar at the direct host; on Neon that's the same hostname without `-pooler`.
 
 Very large tables show an estimated row count (`rows 1-100 of ~48210000`) instead of counting every row on each page. Filtered views and smaller tables are counted exactly. An unsorted table pages in primary-key order so rows never repeat or go missing between pages.
@@ -171,6 +175,7 @@ Press `?` or `ctrl+g` anywhere for the full keymap. The essentials:
 | `ctrl+o` | saved queries + history picker |
 | `alt+c` / `alt+r` | commit / roll back the open transaction (Postgres) |
 | `alt+e` / `alt+a` | query plan of the statement under the cursor / run it for real timings, rolled back (Postgres) |
+| `alt+n` | notices the last statement raised (Postgres) |
 
 Query buffers are tabs: each shows as `1:name` in a bar above the editor, named `untitled` until you save it — `ctrl+s` prompts for a name and that name becomes the tab title and the saved-query entry in one step. Buffers, names, and your sidebar preference persist per connection, so disconnecting and coming back restores your workspace exactly.
 
@@ -184,7 +189,7 @@ A per-repo `.cellar.toml` in your working directory replaces the global connecti
 
 You can read and write `[application]` settings from the CLI without opening the file: `cellar config list` shows everything, `cellar config get QueryRowLimit` reads one, and `cellar config set BackupDir ~/cellar-backups` writes one back (keys are case-insensitive, connections and other settings are preserved).
 
-For everything else there's a command palette: press `:` on the connections screen, the browse screen, or the editor's results pane. It takes `backup [path]`, `import <backup.tar.gz>`, `set <key> <value>`, `get <key>`, `settings`, `commit`, `rollback`, `explain [analyze]`, `help`, and `quit` (`q`), with the available commands listed right in the modal. New commands get added to a registry, so features can land there without claiming another keybind.
+For everything else there's a command palette: press `:` on the connections screen, the browse screen, or the editor's results pane. It takes `backup [path]`, `import <backup.tar.gz>`, `set <key> <value>`, `get <key>`, `settings`, `commit`, `rollback`, `explain [analyze]`, `notices`, `help`, and `quit` (`q`), with the available commands listed right in the modal. New commands get added to a registry, so features can land there without claiming another keybind.
 
 There's also an in-app settings screen: press `,` on the connections or browse screen. It covers the everyday knobs — `BackupDir`, `DefaultPageSize`, `QueryRowLimit`, `StatementTimeout`, `MaxQueryHistoryPerConnection`, `DisableSidebar` — with `enter` to edit (booleans just toggle), saved straight to the config file and applied live where that makes sense. Deeper settings stay in the TOML; the screen tells you where.
 

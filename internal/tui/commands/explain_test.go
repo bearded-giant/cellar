@@ -85,3 +85,25 @@ func TestQueryResults_ReportHowLongTheDriverTook(t *testing.T) {
 		}
 	}
 }
+
+type noticeDriver struct{ *explainDriver }
+
+func (noticeDriver) Notices() []string { return []string{"NOTICE: hello"} }
+
+func TestQueryResults_CarryTheServerNotices(t *testing.T) {
+	c := &Commands{}
+	d := noticeDriver{&explainDriver{stubDriver: &stubDriver{queryRows: [][]string{{"x"}}}}}
+	results := map[string]types.QueryExecutedMsg{
+		"select":  c.RunQuery(d, "SELECT 1", false, "")().(types.QueryExecutedMsg),
+		"dml":     c.RunQuery(d, "UPDATE t SET x = 1", false, "")().(types.QueryExecutedMsg),
+		"explain": c.Explain(d, "SELECT 1", false, false)().(types.QueryExecutedMsg),
+	}
+	for name, msg := range results {
+		if len(msg.Notices) != 1 || msg.Notices[0] != "NOTICE: hello" {
+			t.Errorf("%s: notices = %q", name, msg.Notices)
+		}
+	}
+	if msg := c.RunQuery(&stubDriver{}, "SELECT 1", false, "")().(types.QueryExecutedMsg); msg.Notices != nil {
+		t.Errorf("a driver without notices gave %q", msg.Notices)
+	}
+}

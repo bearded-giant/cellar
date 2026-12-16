@@ -61,6 +61,11 @@ type StatementTimeoutSetter interface {
 }
 
 // analyze runs the statement for real: the driver must undo it and leave an open transaction as it found it
+// what the server said beside the result of the last editor statement: NOTICE, WARNING, INFO
+type Noticer interface {
+	Notices() []string
+}
+
 type Explainer interface {
 	Explain(ctx context.Context, query string, analyze bool) ([]string, error)
 }

@@ -568,3 +568,53 @@ func TestPostgresIntegration_TypedCellsReadAsPostgresText(t *testing.T) {
 		}
 	}
 }
+
+func TestPostgresIntegration_NoticesFollowTheEditorStatement(t *testing.T) {
+	pg := pgIntegration(t)
+	ctx := context.Background()
+
+	mustExec(t, pg, "DO $$ BEGIN RAISE NOTICE 'one'; RAISE WARNING 'two' USING DETAIL = 'because', HINT = 'try three'; END $$")
+	want := []string{"NOTICE: one", "WARNING: two\nDETAIL: because\nHINT: try three"}
+	if got := pg.Notices(); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("notices = %q, want %q", got, want)
+	}
+
+	if _, _, err := pg.ExecuteQuery(ctx, "SELECT 1", 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := pg.Notices(); len(got) != 0 {
+		t.Errorf("a statement that raised nothing still shows %q", got)
+	}
+
+	pgFixtureSchema(t, pg)
+	mustExec(t, pg, `CREATE FUNCTION cellar_it.noisy() RETURNS int LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE 'noisy'; RETURN 1; END $$`)
+	mustExec(t, pg, `CREATE VIEW cellar_it.noisy_view AS SELECT cellar_it.noisy() AS n`)
+	if got := pg.Notices(); len(got) != 0 {
+		t.Fatalf("setup raised %q", got)
+	}
+	// browse runs on the pool: its notices are not the editor's
+	if _, _, _, err := pg.GetRecords(ctx, pg.CurrentDatabase, "cellar_it.noisy_view", "", "", 0, 10); err != nil {
+		t.Fatal(err)
+	}
+	if got := pg.Notices(); len(got) != 0 {
+		t.Errorf("a browse load put %q among the editor's notices", got)
+	}
+	if _, _, err := pg.ExecuteQuery(ctx, "SELECT cellar_it.noisy()", 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := pg.Notices(); len(got) != 1 || got[0] != "NOTICE: noisy" {
+		t.Errorf("notices of a select = %q", got)
+	}
+	if _, err := pg.Explain(ctx, "SELECT cellar_it.noisy()", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := pg.Notices(); len(got) != 1 || got[0] != "NOTICE: noisy" {
+		t.Errorf("notices of an analyzed statement = %q", got)
+	}
+
+	mustExec(t, pg, fmt.Sprintf("DO $$ BEGIN FOR i IN 1..%d LOOP RAISE NOTICE 'n %%', i; END LOOP; END $$", pgMaxNotices+50))
+	got := pg.Notices()
+	if len(got) != pgMaxNotices+1 || got[0] != "NOTICE: n 1" || !strings.Contains(got[pgMaxNotices], "not kept") {
+		t.Errorf("a noisy loop kept %d notices, last %q; want the first %d and a marker", len(got), got[len(got)-1], pgMaxNotices)
+	}
+}

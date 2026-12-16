@@ -123,6 +123,14 @@ var paletteCommands = []paletteCommand{
 		},
 	},
 	{
+		name: "notices",
+		desc: "what the server said beside the last statement's result: NOTICE, WARNING, INFO (alt+n)",
+		run: func(m Model, _ []string) (Model, tea.Cmd, bool) {
+			res, cmd := m.openNotices()
+			return res.(Model), cmd, false
+		},
+	},
+	{
 		name: "help",
 		desc: "open the keybinding cheatsheet",
 		run: func(m Model, _ []string) (Model, tea.Cmd, bool) {

@@ -325,6 +325,8 @@ func (m Model) handleEditorScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.explainStatement(false)
 	case "alt+a":
 		return m.explainStatement(true)
+	case "alt+n":
+		return m.openNotices()
 	// ctrl+enter needs the kitty keyboard protocol (wezterm et al.); legacy
 	// terminals deliver it as plain enter, so ctrl+r stays the fallback bind.
 	case "ctrl+enter", "ctrl+r":
@@ -706,7 +708,7 @@ func (m Model) handleQueryExecutedMsg(msg types.QueryExecutedMsg) (tea.Model, te
 		m.Browse.Columns = nil
 		m.Browse.Rows = nil
 		m.Browse.Label = "query"
-		m.StatusMsg = "Query failed"
+		m.StatusMsg = "Query failed" + noticeSuffix(msg.Notices)
 		return m, nil
 	}
 	m.Browse.GridErr = ""
@@ -729,6 +731,7 @@ func (m Model) handleQueryExecutedMsg(msg types.QueryExecutedMsg) (tea.Model, te
 		} else {
 			m.StatusMsg = fmt.Sprintf("Query OK — %d rows%s", m.Browse.Total, elapsedSuffix(msg.Elapsed))
 		}
+		m.StatusMsg += noticeSuffix(msg.Notices)
 		// only from the editor itself: a modal opened while the plan ran keeps the screen
 		if msg.Plan && inEditor {
 			return m.openPlanView(m.Browse.QueryRows), nil
@@ -744,7 +747,7 @@ func (m Model) handleQueryExecutedMsg(msg types.QueryExecutedMsg) (tea.Model, te
 	if info == "" {
 		info = "OK"
 	}
-	m.StatusMsg = "DML: " + info + elapsedSuffix(msg.Elapsed)
+	m.StatusMsg = "DML: " + info + elapsedSuffix(msg.Elapsed) + noticeSuffix(msg.Notices)
 	return m, nil
 }
 
