@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -212,6 +213,10 @@ func (m Model) leaveQueryWorkspace() (tea.Model, tea.Cmd) {
 	m.ensureQueryTabs()
 	m.syncActiveQueryTab() // content + cursor, while the editor is still live
 	m.dismissCompletions()
+	// set for the results pane by the running query; on the browse grid it reads as a table load that never ends
+	if m.QueryRunning {
+		m.Browse.GridLoading = false
+	}
 	m.Screen = types.ScreenBrowse
 	m.Focus = types.FocusTree
 	return m, nil
@@ -467,7 +472,12 @@ func (m Model) handleEditorScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.leaveQueryWorkspace()
 	// ctrl+/ arrives as the ctrl+_ byte in legacy terminals (kitty sends the name)
 	case "ctrl+_", "ctrl+/": // toggle "-- " comment across the statement under the cursor
-		start, end := sqlmeta.StatementBoundsAt(m.EditorArea.Value(), m.EditorArea.cursorOffset())
+		r := []rune(m.EditorArea.Value())
+		start, end := sqlmeta.StatementBoundsAt(string(r), m.EditorArea.cursorOffset())
+		// the span opens on the newline that ends the previous statement's line, which is not ours to toggle
+		for start < end && (r[start] == '\n' || r[start] == ' ' || r[start] == '\t') {
+			start++
+		}
 		m.EditorArea.toggleCommentSpan(start, end)
 		m.refreshCompletions()
 		return m, nil
@@ -509,7 +519,8 @@ func currentPrefix(text string, off int) string {
 	i := off
 	for i > 0 {
 		c := r[i-1]
-		if c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+		// the completer matches on any letter, so an ASCII-only word here would leave the typed prefix in place
+		if c == '_' || unicode.IsLetter(c) || unicode.IsDigit(c) {
 			i--
 			continue
 		}
