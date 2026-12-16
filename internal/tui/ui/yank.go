@@ -11,7 +11,8 @@ import (
 )
 
 func (m Model) openYank() (tea.Model, tea.Cmd) {
-	if len(m.Browse.Columns) == 0 {
+	// columns with no rows is an empty result: a row yank would put bare tabs on the clipboard
+	if len(m.Browse.Columns) == 0 || len(m.Browse.Rows) == 0 {
 		m.StatusMsg = "Nothing to copy"
 		return m, nil
 	}
