@@ -77,3 +77,19 @@ func TestMetaLoaded_IgnoredWhenInspectorClosed(t *testing.T) {
 		t.Errorf("closed-inspector meta msg must not disturb state; cols=%v", m.Browse.Columns)
 	}
 }
+
+func TestFilter_ColumnNamedLikeTheKeyword(t *testing.T) {
+	for in, want := range map[string]string{
+		"where_id = 1":  "WHERE where_id = 1",
+		"where id = 1":  "where id = 1",
+		"WHERE(id = 1)": "WHERE(id = 1)",
+	} {
+		m := gridModel()
+		m.FilterInput = textinput.New()
+		m.FilterInput.SetValue(in)
+		res, _ := m.handleFilterScreen(tea.KeyPressMsg{Code: tea.KeyEnter})
+		if got := res.(Model).Browse.Where; got != want {
+			t.Errorf("filter %q -> %q, want %q", in, got, want)
+		}
+	}
+}

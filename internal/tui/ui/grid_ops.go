@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"regexp"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
@@ -42,6 +43,9 @@ func (m Model) cycleSort() (tea.Model, tea.Cmd) {
 
 // ---- Filter (WHERE clause) ----
 
+// a bare prefix test would take a column such as where_id for the keyword
+var whereKeyword = regexp.MustCompile(`(?i)^where\b`)
+
 func (m Model) openFilter() (tea.Model, tea.Cmd) {
 	if m.Browse.Table == "" {
 		return m, nil
@@ -64,7 +68,7 @@ func (m Model) handleFilterScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "enter":
 		where := strings.TrimSpace(m.FilterInput.Value())
-		if where != "" && !strings.HasPrefix(strings.ToUpper(where), "WHERE") {
+		if where != "" && !whereKeyword.MatchString(where) {
 			where = "WHERE " + where
 		}
 		m.Browse.Where = where
