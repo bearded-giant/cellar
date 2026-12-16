@@ -104,7 +104,7 @@ func (m Model) jumpFK() (tea.Model, tea.Cmd) {
 		where: m.Browse.Where, sort: m.Browse.Sort, offset: m.Browse.Offset,
 	})
 	where := "WHERE " + m.quoteIdent(ref.col) + " = " + m.ActiveDriver.FormatArgForQueryString(displayCell(raw))
-	return m.navigateTable(m.Browse.TableDB, ref.qualified(), ref.table, where, "")
+	return m.navigateTable(m.Browse.TableDB, ref.qualified(), ref.table, where, "", 0)
 }
 
 func (m Model) popCrumb() (tea.Model, tea.Cmd) {
@@ -114,19 +114,19 @@ func (m Model) popCrumb() (tea.Model, tea.Cmd) {
 	}
 	c := m.Browse.Crumbs[n-1]
 	m.Browse.Crumbs = m.Browse.Crumbs[:n-1]
-	return m.navigateTable(c.db, c.table, c.label, c.where, c.sort)
+	return m.navigateTable(c.db, c.table, c.label, c.where, c.sort, c.offset)
 }
 
 // navigateTable points the browse grid at a (possibly different) table and
 // loads its records + primary key + foreign keys. Does not touch the crumb
 // stack (callers manage it).
-func (m Model) navigateTable(db, table, label, where, sort string) (tea.Model, tea.Cmd) {
+func (m Model) navigateTable(db, table, label, where, sort string, offset int) (tea.Model, tea.Cmd) {
 	m.Browse.TableDB = db
 	m.Browse.Table = table
 	m.Browse.Label = label
 	m.Browse.Where = where
 	m.Browse.Sort = sort
-	m.Browse.Offset = 0
+	m.Browse.Offset = offset
 	m.Browse.RowCursor = 0
 	m.Browse.ColCursor = 0
 	m.Browse.ViewJSON = false

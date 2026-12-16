@@ -86,3 +86,12 @@ func TestForeignKeysLoaded_StoresMap(t *testing.T) {
 		t.Error("FK map should be stored for the current table")
 	}
 }
+
+func TestPopCrumb_RestoresThePage(t *testing.T) {
+	m := gridModel()
+	m.Browse.Crumbs = []crumb{{db: "app", table: "widgets", label: "widgets", offset: 200}}
+	res, _ := m.popCrumb()
+	if got := res.(Model).Browse.Offset; got != 200 {
+		t.Errorf("Offset = %d, want the page the jump left from (200)", got)
+	}
+}
