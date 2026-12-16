@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -19,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/bearded-giant/cellar/helpers/logger"
@@ -383,33 +383,8 @@ func (db *Postgres) GetRecords(ctx context.Context, database, table, where, sort
 		limit = DefaultRowLimit
 	}
 
-	paginatedRows, err := conn.QueryContext(ctx, queryString, limit, offset)
+	records, err = pgPoolTextRows(ctx, conn, queryString, limit, offset)
 	if err != nil {
-		return nil, 0, queryString, err
-	}
-	defer paginatedRows.Close()
-
-	columns, columnsError := paginatedRows.Columns()
-	if columnsError != nil {
-		return nil, 0, queryString, columnsError
-	}
-
-	binary := byteaColumns(paginatedRows, len(columns))
-	records = [][]string{columns}
-	for paginatedRows.Next() {
-		row, err := scanPgCells(paginatedRows, binary)
-		if err != nil {
-			return nil, 0, queryString, err
-		}
-
-		records = append(records, row)
-	}
-
-	if err := paginatedRows.Err(); err != nil {
-		return nil, 0, queryString, err
-	}
-	// close to release the connection
-	if err := paginatedRows.Close(); err != nil {
 		return nil, 0, queryString, err
 	}
 
@@ -460,43 +435,14 @@ func (db *Postgres) ExecuteDMLStatement(ctx context.Context, query string) (resu
 
 func (db *Postgres) ExecuteQuery(ctx context.Context, query string, limit int) (results [][]string, total int, err error) {
 	err = db.withSession(ctx, func(conn *sql.Conn) error {
-		rows, err := conn.QueryContext(ctx, query, pgx.QueryExecModeSimpleProtocol)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-
-		columns, err := rows.Columns()
-		if err != nil {
-			return err
-		}
-
-		binary := byteaColumns(rows, len(columns))
-		records := make([][]string, 0)
-		for rows.Next() {
-			row, err := scanPgCells(rows, binary)
-			if err != nil {
-				return err
-			}
-
-			records = append(records, row)
-			if limit > 0 && len(records) > limit {
-				break
-			}
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-
-		// Prepend the columns to the records.
-		results = append([][]string{columns}, records...)
-		total = len(records)
-		return nil
+		var err error
+		results, err = pgTextRows(ctx, conn, limit, query, pgx.QueryExecModeSimpleProtocol)
+		return err
 	})
 	if err != nil {
 		return nil, 0, err
 	}
-	return results, total, nil
+	return results, len(results) - 1, nil
 }
 
 // one pinned connection: begin/set/temp tables hold across runs, and a failed transaction cannot poison pooled queries
@@ -633,32 +579,103 @@ func (db *Postgres) TxStatus() string {
 	return ""
 }
 
-func byteaColumns(rows *sql.Rows, n int) []bool {
-	binary := make([]bool, n)
-	types, err := rows.ColumnTypes()
-	if err != nil {
-		return binary
-	}
-	for i, t := range types {
-		if i < n {
-			binary[i] = t.DatabaseTypeName() == "BYTEA"
+// rows as the text postgres itself wrote, read below database/sql: it hands dates, timestamps and floats back as go
+// values, which print as RFC3339 in this machine's time zone and in go float notation
+func pgTextRows(ctx context.Context, conn *sql.Conn, limit int, query string, args ...any) ([][]string, error) {
+	var results [][]string
+	native := false
+	err := conn.Raw(func(dc any) error {
+		c, ok := dc.(*stdlib.Conn)
+		if !ok {
+			return nil
 		}
-	}
-	return binary
-}
+		native = true
+		// ErrBadConn only while the statement has not left, as stdlib reports it: the session retries on it
+		if c.Conn().IsClosed() {
+			return driver.ErrBadConn
+		}
+		rows, err := c.Conn().Query(ctx, query, args...)
+		if err != nil {
+			if pgconn.SafeToRetry(err) {
+				return driver.ErrBadConn
+			}
+			return err
+		}
+		defer rows.Close()
 
-// raw bytea in a cell would reach the terminal as control sequences, so it renders as \x hex like psql
-func scanPgCells(rows *sql.Rows, binary []bool) ([]string, error) {
-	row, err := scanCells(rows, len(binary))
+		fields := rows.FieldDescriptions()
+		header := make([]string, len(fields))
+		for i, f := range fields {
+			header[i] = f.Name
+		}
+		results = [][]string{header}
+		for rows.Next() {
+			results = append(results, pgTextCells(rows.RawValues(), fields))
+			if limit > 0 && len(results) > limit+1 {
+				break
+			}
+		}
+		return rows.Err()
+	})
+	if native || err != nil {
+		return results, err
+	}
+
+	// an injected pool is not pgx
+	rows, err := conn.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
-	for i, isBinary := range binary {
-		if isBinary && row[i] != "NULL&" && row[i] != "EMPTY&" {
-			row[i] = `\x` + hex.EncodeToString([]byte(row[i]))
+	defer rows.Close()
+	columns, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	results = [][]string{columns}
+	for rows.Next() {
+		row, err := scanCells(rows, len(columns))
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, row)
+		if limit > 0 && len(results) > limit+1 {
+			break
 		}
 	}
-	return row, nil
+	return results, rows.Err()
+}
+
+// one retry, as database/sql gives its own queries: ErrBadConn means the statement never left
+func pgPoolTextRows(ctx context.Context, pool *sql.DB, query string, args ...any) (rows [][]string, err error) {
+	for attempt := 0; attempt < 2; attempt++ {
+		var conn *sql.Conn
+		if conn, err = pool.Conn(ctx); err != nil {
+			return nil, err
+		}
+		rows, err = pgTextRows(ctx, conn, 0, query, args...)
+		_ = conn.Close()
+		if !errors.Is(err, driver.ErrBadConn) {
+			break
+		}
+	}
+	return rows, err
+}
+
+func pgTextCells(raw [][]byte, fields []pgconn.FieldDescription) []string {
+	row := make([]string, len(raw))
+	for i, v := range raw {
+		switch {
+		case v == nil:
+			row[i] = "NULL&"
+		case len(v) == 0, fields[i].DataTypeOID == pgtype.ByteaOID && string(v) == `\x`:
+			row[i] = "EMPTY&"
+		case fields[i].DataTypeOID == pgtype.BoolOID:
+			row[i] = strconv.FormatBool(v[0] == 't')
+		default:
+			row[i] = string(v)
+		}
+	}
+	return row
 }
 
 // reltuples is -1 until the table is first analyzed, which falls through to an exact count

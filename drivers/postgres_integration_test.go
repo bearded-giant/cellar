@@ -499,3 +499,72 @@ func TestPostgresIntegration_ExplainCancelLeavesNoTransaction(t *testing.T) {
 		t.Errorf("cancel must keep the editor connection, backend pid %s -> %s", before, after)
 	}
 }
+
+// every value is checked against the server's own ::text of it, so the expected side is never typed by hand
+func TestPostgresIntegration_TypedCellsReadAsPostgresText(t *testing.T) {
+	pg := pgIntegration(t)
+	ctx := context.Background()
+	// an offset with minutes, and one with seconds before 1906
+	mustExec(t, pg, "SET TIME ZONE 'Asia/Kolkata'")
+
+	values := []string{
+		"DATE '2026-01-02'",
+		"DATE '0044-03-15 BC'",
+		"'infinity'::date",
+		"TIMESTAMP '2026-01-02 03:04:05'",
+		"TIMESTAMP '2026-01-02 03:04:05.5'",
+		"TIMESTAMP '2026-01-02 03:04:05.123456'",
+		"TIMESTAMP '0044-03-15 12:00:00 BC'",
+		"'-infinity'::timestamp",
+		"TIMESTAMPTZ '2026-01-02 03:04:05.25+00'",
+		"TIMESTAMPTZ '1900-01-01 00:00:00+00'",
+		"TIMESTAMPTZ '2026-06-01 00:00:00-04'",
+		"'infinity'::timestamptz",
+		"0.1::float4",
+		"1e5::float4",
+		"1e6::float4",
+		"16777216::float4",
+		"1.5e-5::float4",
+		"1000000::float8",
+		"1e14::float8",
+		"1e15::float8",
+		"123456789.125::float8",
+		"1e-4::float8",
+		"1e-5::float8",
+		"'NaN'::float8",
+		"'Infinity'::float8",
+		"'-Infinity'::float8",
+		"'-0'::float8",
+		"TIMESTAMP '20000-01-01 00:00:00'",
+		"NULL::timestamptz",
+		"NULL::float8",
+	}
+	for _, v := range values {
+		rows, _, err := pg.ExecuteQuery(ctx, fmt.Sprintf("SELECT %s AS v, coalesce((%s)::text, 'NULL&') AS want", v, v), 0)
+		if err != nil || len(rows) != 2 {
+			t.Errorf("%s: rows=%v err=%v", v, rows, err)
+			continue
+		}
+		if rows[1][0] != rows[1][1] {
+			t.Errorf("%s reads %q, postgres writes %q", v, rows[1][0], rows[1][1])
+		}
+	}
+
+	bools, _, err := pg.ExecuteQuery(ctx, "SELECT true, false, NULL::bool", 0)
+	if err != nil || len(bools) != 2 || fmt.Sprint(bools[1]) != "[true false NULL&]" {
+		t.Errorf("bool row = %q err = %v, want true, false, NULL&", bools, err)
+	}
+
+	pgFixtureSchema(t, pg)
+	mustExec(t, pg, `CREATE VIEW cellar_it.typed AS SELECT d, d::text AS d_text, ts, ts::text AS ts_text, f, f::text AS f_text
+		FROM (SELECT DATE '2026-01-02' AS d, TIMESTAMP '2026-01-02 03:04:05.5' AS ts, 1000000::float8 AS f) v`)
+	recs, _, _, err := pg.GetRecords(ctx, pg.CurrentDatabase, "cellar_it.typed", "", "", 0, 10)
+	if err != nil || len(recs) != 2 {
+		t.Fatalf("browse rows = %q err = %v", recs, err)
+	}
+	for i := 0; i < len(recs[1]); i += 2 {
+		if recs[1][i] != recs[1][i+1] {
+			t.Errorf("browse column %s reads %q, postgres writes %q", recs[0][i], recs[1][i], recs[1][i+1])
+		}
+	}
+}

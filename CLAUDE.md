@@ -56,6 +56,7 @@ Standard Elm architecture (Bubble Tea). Three layers, each its own concern:
 - Editor statements go out in simple protocol; catalog queries use bind parameters in exec mode (no server-side prepared statements).
 - Cancel is a server-side cancel request that keeps the connection (`CancelRequestContextWatcherHandler`).
 - `GetRecords` returns a negative total for an estimate; `commands.LoadRecords` turns that into `RecordsLoadedMsg.TotalApprox`.
+- Browse and editor rows are read as the text Postgres wrote (`pgTextRows`, through `conn.Raw` to the pgx rows), not scanned through `database/sql`: a scan turns dates, timestamps and floats into Go values that print as RFC3339 in the machine's time zone and in Go float notation. Only `bool` is mapped (`true` / `false`). An injected pool (sqlmock) takes the `database/sql` path.
 - Grid cells use the `NULL&` / `EMPTY&` sentinels in both browse and editor results (`drivers/scan.go`); `displayCell` maps them for display, `gridCell` also strips control characters.
 
 Message types are defined in `internal/tui/types/messages.go`. Data flow for anything async: keypress → `handleKeyPress` returns a `tea.Cmd` from `Commands` → command runs off the UI goroutine → emits a `types.*Msg` → `Update` routes it to a `handle*Msg` that mutates the model.
