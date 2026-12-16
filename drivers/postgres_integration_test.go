@@ -14,7 +14,9 @@ import (
 //
 //	CELLAR_PG_URL='postgres://user:pass@127.0.0.1:5432/postgres?sslmode=require' go test ./drivers -run Integration
 //
-// The role needs CREATEDB and pg_signal_backend (or superuser).
+// The role needs CREATEDB and pg_signal_backend (or superuser). Use a direct
+// connection: behind a transaction pooler the session is not pinned to a backend
+// and SessionReopensAfterDrop terminates the connection it runs on.
 func pgIntegration(t *testing.T) *Postgres {
 	t.Helper()
 	url := os.Getenv("CELLAR_PG_URL")

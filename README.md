@@ -81,6 +81,8 @@ Postgres URLs take the usual libpq parameters: `sslmode`, `sslrootcert`, `connec
 
 The SQL editor keeps one connection of its own for the whole session. `BEGIN` in one run and `COMMIT` in a later one do what you expect, `SET` and temp tables stick, and the status bar shows `TXN` while a transaction is open (`TXN FAILED` once a statement in it has errored). Browsing and the inspector use separate connections, so a half-finished transaction never gets in their way. If the editor's connection drops while idle, the next statement reopens it; if a transaction went down with it, cellar says so and does not run the statement, since it would otherwise commit on its own.
 
+One catch: all of that assumes cellar is talking to Postgres itself. Behind a transaction-mode pooler (PgBouncer, or Neon's `-pooler` host) the server side of the connection gets handed to another client between statements, so `SET` and temp tables only last until the current transaction ends. `BEGIN` ... `COMMIT` across runs still works. If you lean on session state, point cellar at the direct host; on Neon that's the same hostname without `-pooler`.
+
 Very large tables show an estimated row count (`rows 1-100 of ~48210000`) instead of counting every row on each page. Filtered views and smaller tables are counted exactly. An unsorted table pages in primary-key order so rows never repeat or go missing between pages.
 
 Neon works with the connection string from its console as is, `channel_binding=require` included. Use the direct host rather than the `-pooler` one: the pooler runs in transaction mode, which drops the session state the editor relies on. If the project has an IP allowlist, go through an allowlisted bastion with the SSH option.
