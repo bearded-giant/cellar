@@ -431,3 +431,71 @@ func TestPostgresIntegration_StatementTimeoutBoundsTheEditorSessionOnly(t *testi
 		t.Errorf("TxStatus after COMMIT = %q, want idle", got)
 	}
 }
+
+func explainFixtureCount(t *testing.T, pg *Postgres) string {
+	t.Helper()
+	rows, _, err := pg.ExecuteQuery(context.Background(), "SELECT count(*) FROM cellar_it_explain", 0)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("count: rows=%v err=%v", rows, err)
+	}
+	return rows[1][0]
+}
+
+func TestPostgresIntegration_ExplainKeepsNothingItRan(t *testing.T) {
+	pg := pgIntegration(t)
+	ctx := context.Background()
+	mustExec(t, pg, "CREATE TEMP TABLE cellar_it_explain AS SELECT generate_series(1, 3) AS x")
+
+	plan, err := pg.Explain(ctx, "DELETE FROM cellar_it_explain", true)
+	if err != nil {
+		t.Fatalf("explain analyze: %v", err)
+	}
+	if joined := strings.Join(plan, "\n"); !strings.Contains(joined, "Delete on") || !strings.Contains(joined, "actual") {
+		t.Errorf("plan = %q, want an analyzed Delete node", joined)
+	}
+	if got := explainFixtureCount(t, pg); got != "3" || pg.TxStatus() != "" {
+		t.Errorf("after explain analyze: %s rows, TxStatus %q; the delete must be rolled back and the session idle", got, pg.TxStatus())
+	}
+
+	plan, err = pg.Explain(ctx, "DELETE FROM cellar_it_explain", false)
+	if err != nil || len(plan) == 0 || strings.Contains(strings.Join(plan, "\n"), "actual") {
+		t.Errorf("plain explain must plan without running: plan=%q err=%v", plan, err)
+	}
+
+	// inside the user's own transaction: their work stays, only the explained statement is undone
+	mustExec(t, pg, "BEGIN")
+	mustExec(t, pg, "INSERT INTO cellar_it_explain VALUES (4)")
+	if _, err := pg.Explain(ctx, "DELETE FROM cellar_it_explain", true); err != nil {
+		t.Fatalf("explain analyze in a transaction: %v", err)
+	}
+	if got := explainFixtureCount(t, pg); got != "4" || pg.TxStatus() != "open" {
+		t.Errorf("in a transaction: %s rows, TxStatus %q; want 4 rows and the transaction still open", got, pg.TxStatus())
+	}
+	if _, err := pg.Explain(ctx, "SELECT 1/0", true); err == nil {
+		t.Error("a failing statement must return its error")
+	}
+	if got := pg.TxStatus(); got != "open" {
+		t.Errorf("TxStatus after a failed explain = %q: it must not fail the user's transaction", got)
+	}
+	mustExec(t, pg, "ROLLBACK")
+	if got := explainFixtureCount(t, pg); got != "3" {
+		t.Errorf("after the user's ROLLBACK: %s rows, want 3", got)
+	}
+}
+
+func TestPostgresIntegration_ExplainCancelLeavesNoTransaction(t *testing.T) {
+	pg := pgIntegration(t)
+	before := sessionPID(t, pg)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := pg.Explain(ctx, "SELECT pg_sleep(30)", true); err == nil {
+		t.Fatal("a canceled explain must return an error")
+	}
+	if got := pg.TxStatus(); got != "" {
+		t.Errorf("TxStatus after a canceled explain = %q, want idle", got)
+	}
+	if after := sessionPID(t, pg); after != before {
+		t.Errorf("cancel must keep the editor connection, backend pid %s -> %s", before, after)
+	}
+}

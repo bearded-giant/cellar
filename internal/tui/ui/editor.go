@@ -320,6 +320,10 @@ func (m Model) handleEditorScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.endTransaction(true)
 	case "alt+r":
 		return m.endTransaction(false)
+	case "alt+e":
+		return m.explainStatement(false)
+	case "alt+a":
+		return m.explainStatement(true)
 	// ctrl+enter needs the kitty keyboard protocol (wezterm et al.); legacy
 	// terminals deliver it as plain enter, so ctrl+r stays the fallback bind.
 	case "ctrl+enter", "ctrl+r":
@@ -723,6 +727,10 @@ func (m Model) handleQueryExecutedMsg(msg types.QueryExecutedMsg) (tea.Model, te
 			m.StatusMsg = fmt.Sprintf("Query OK — first %d rows (capped; QueryRowLimit in config raises it)", m.Browse.Total)
 		} else {
 			m.StatusMsg = fmt.Sprintf("Query OK — %d rows", m.Browse.Total)
+		}
+		// only from the editor itself: a modal opened while the plan ran keeps the screen
+		if msg.Plan && inEditor {
+			return m.openPlanView(m.Browse.QueryRows), nil
 		}
 		return m, nil
 	}

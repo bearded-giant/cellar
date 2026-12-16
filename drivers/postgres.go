@@ -562,15 +562,65 @@ func (db *Postgres) withSession(ctx context.Context, fn func(*sql.Conn) error) e
 	}
 }
 
-func (db *Postgres) recordTxStatus(conn *sql.Conn) {
-	status := int32(0)
+func (db *Postgres) Explain(ctx context.Context, query string, analyze bool) (plan []string, err error) {
+	explain := "EXPLAIN "
+	if analyze {
+		explain = "EXPLAIN (ANALYZE, BUFFERS) "
+	}
+	err = db.withSession(ctx, func(conn *sql.Conn) error {
+		// a savepoint, not ROLLBACK, when the user has a transaction open: their work must survive
+		begin, undo := "BEGIN", "ROLLBACK"
+		if status := connTxStatus(conn); status == 'T' || status == 'E' {
+			begin = "SAVEPOINT cellar_explain"
+			undo = "ROLLBACK TO SAVEPOINT cellar_explain; RELEASE SAVEPOINT cellar_explain"
+		}
+		if _, err := conn.ExecContext(ctx, begin, pgx.QueryExecModeSimpleProtocol); err != nil {
+			return err
+		}
+		var runErr error
+		plan, runErr = pgPlanLines(ctx, conn, explain+query)
+		// esc cancels ctx, and the undo has to run all the same
+		undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pgCancelGrace)
+		defer cancel()
+		if _, err := conn.ExecContext(undoCtx, undo, pgx.QueryExecModeSimpleProtocol); err != nil {
+			return errors.Join(runErr, err)
+		}
+		return runErr
+	})
+	return plan, err
+}
+
+func pgPlanLines(ctx context.Context, conn *sql.Conn, explain string) ([]string, error) {
+	rows, err := conn.QueryContext(ctx, explain, pgx.QueryExecModeSimpleProtocol)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var lines []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			return nil, err
+		}
+		lines = append(lines, line)
+	}
+	return lines, rows.Err()
+}
+
+func connTxStatus(conn *sql.Conn) byte {
+	var status byte
 	_ = conn.Raw(func(dc any) error {
 		if c, ok := dc.(*stdlib.Conn); ok {
-			status = int32(c.Conn().PgConn().TxStatus())
+			status = c.Conn().PgConn().TxStatus()
 		}
 		return nil
 	})
-	db.txStatus.Store(status)
+	return status
+}
+
+func (db *Postgres) recordTxStatus(conn *sql.Conn) {
+	db.txStatus.Store(int32(connTxStatus(conn)))
 }
 
 func (db *Postgres) TxStatus() string {

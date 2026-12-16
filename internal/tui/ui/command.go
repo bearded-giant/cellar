@@ -110,6 +110,19 @@ var paletteCommands = []paletteCommand{
 		},
 	},
 	{
+		name: "explain", usage: "[analyze]",
+		desc: "plan of the statement under the cursor; analyze runs it, rolled back (alt+e / alt+a)",
+		run: func(m Model, args []string) (Model, tea.Cmd, bool) {
+			analyze := len(args) == 1 && strings.EqualFold(args[0], "analyze")
+			if len(args) > 0 && !analyze {
+				m.CommandErr = "usage: explain [analyze]"
+				return m, nil, true
+			}
+			res, cmd := m.explainStatement(analyze)
+			return res.(Model), cmd, false
+		},
+	},
+	{
 		name: "help",
 		desc: "open the keybinding cheatsheet",
 		run: func(m Model, _ []string) (Model, tea.Cmd, bool) {

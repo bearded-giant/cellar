@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -358,6 +359,33 @@ func (c *Commands) RunQuery(driver drivers.Driver, query string, readOnly bool, 
 		info, err := driver.ExecuteDMLStatement(ctx, query)
 		recordHistory(connIdent, query)
 		return types.QueryExecutedMsg{Query: query, Info: info, Err: err}
+	})
+}
+
+// the read-only scan runs for a plain explain too: the statement text still reaches the wire
+func (c *Commands) Explain(driver drivers.Driver, query string, analyze, readOnly bool) tea.Cmd {
+	return c.scoped(func() tea.Msg {
+		msg := types.QueryExecutedMsg{Query: query, IsSelect: true, Plan: true}
+		explainer, ok := driver.(drivers.Explainer)
+		if !ok {
+			msg.Err = errors.New("explain needs a Postgres connection")
+			return msg
+		}
+		if readOnly {
+			if msg.Err = drivers.ValidateQueryForReadOnly(query); msg.Err != nil {
+				return msg
+			}
+		}
+		ctx, done := StartQueryContext()
+		defer done()
+		lines, err := explainer.Explain(ctx, query, analyze)
+		msg.Err = err
+		msg.Rows = [][]string{{"QUERY PLAN"}}
+		for _, line := range lines {
+			msg.Rows = append(msg.Rows, []string{line})
+		}
+		msg.Total = len(lines)
+		return msg
 	})
 }
 

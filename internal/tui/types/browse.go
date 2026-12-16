@@ -122,6 +122,7 @@ type QueryExecutedMsg struct {
 	Rows      [][]string
 	Total     int
 	Truncated bool // hit the query_row_limit cap; Rows hold the first Total
+	Plan      bool // Rows are an explain plan, one line per row
 	Info      string
 	Err       error
 }

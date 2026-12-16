@@ -73,6 +73,7 @@ func (m Model) openCellView() (tea.Model, tea.Cmd) {
 	}
 	m.CellViewLines = prettyCellLines(m.cellValue(m.Browse.RowCursor, m.Browse.ColCursor))
 	m.CellViewScroll = 0
+	m.CellViewPlan = false
 	m.CellViewCol = ""
 	if m.Browse.ColCursor < len(m.Browse.Columns) {
 		m.CellViewCol = m.Browse.Columns[m.Browse.ColCursor]
@@ -91,10 +92,14 @@ func (m Model) handleCellViewScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.Screen = m.GridReturnScreen
 	case "y": // copy the raw cell value and drop back to the grid (where status shows)
 		m.Screen = m.GridReturnScreen
-		if err := lib.NewClipboard().Write(m.yankCell()); err != nil {
+		text, what := m.yankCell(), "cell"
+		if m.CellViewPlan {
+			text, what = strings.Join(m.CellViewLines, "\n"), "plan"
+		}
+		if err := lib.NewClipboard().Write(text); err != nil {
 			m.StatusMsg = "Copy failed: " + err.Error()
 		} else {
-			m.StatusMsg = "Copied cell to clipboard"
+			m.StatusMsg = "Copied " + what + " to clipboard"
 		}
 	case "up", "k":
 		if m.CellViewScroll > 0 {
@@ -251,7 +256,11 @@ func (m Model) viewCellView() string {
 	if w < 20 || h < 8 {
 		return strings.Join(m.CellViewLines, "\n")
 	}
-	title := accentStyle.Render("Cell: "+m.CellViewCol) + dimStyle.Render(strings.Repeat(" ", 1))
+	name := "Cell: " + m.CellViewCol
+	if m.CellViewPlan {
+		name = "Query plan"
+	}
+	title := accentStyle.Render(name) + dimStyle.Render(strings.Repeat(" ", 1))
 	bodyH := m.cellViewBodyHeight()
 	lines := m.cellViewDisplayLines()
 	start, end := offsetWindow(len(lines), m.CellViewScroll, bodyH)

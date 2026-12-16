@@ -60,6 +60,11 @@ type StatementTimeoutSetter interface {
 	SetStatementTimeout(d time.Duration)
 }
 
+// analyze runs the statement for real: the driver must undo it and leave an open transaction as it found it
+type Explainer interface {
+	Explain(ctx context.Context, query string, analyze bool) ([]string, error)
+}
+
 // call SetDialFunc before Connect; the driver keeps the real hostname, so tls verification and sni survive the tunnel
 type ContextDialer interface {
 	SetDialFunc(dial func(ctx context.Context, network, addr string) (net.Conn, error))
