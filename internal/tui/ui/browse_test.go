@@ -14,7 +14,7 @@ import (
 )
 
 func browseModel() Model {
-	m := Model{Cmds: &commands.Commands{}, Screen: types.ScreenBrowse}
+	m := Model{Cmds: &commands.Commands{}, Screen: types.ScreenBrowse, SavePendingTab: -1}
 	m.initBrowse(nil)
 	return m
 }

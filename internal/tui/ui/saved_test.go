@@ -203,3 +203,38 @@ func TestSaveQueryScreen_FiresSaveCmd(t *testing.T) {
 		t.Error("enter with a name should fire the save command")
 	}
 }
+
+func TestSave_SecondSaveWaitsForTheFirst(t *testing.T) {
+	m := browseModel()
+	m.Width, m.Height = 100, 30
+	res, _ := m.openQueryInEditor("SELECT 1", "q0", "SELECT 1")
+	m = res.(Model)
+	res, cmd := m.openSaveQuery()
+	m = res.(Model)
+	if cmd == nil || m.SavePendingTab != 0 {
+		t.Fatalf("first save: cmd=%v pending=%d", cmd != nil, m.SavePendingTab)
+	}
+	res, _ = m.newQueryTab()
+	m = res.(Model)
+	m.EditorArea = m.newEditorArea("SELECT 2")
+	m.SavedName = "q1"
+	res, cmd = m.openSaveQuery()
+	if cmd != nil || res.(Model).SavePendingTab != 0 {
+		t.Error("a second save started while the first was in flight: its result would bind the wrong tab")
+	}
+}
+
+func TestOpenQuery_InPlaceReplaceDropsThePendingSave(t *testing.T) {
+	m := browseModel()
+	m.Width, m.Height = 100, 30
+	res, _ := m.openQueryInEditor("SELECT 1", "q1", "SELECT 1")
+	m = res.(Model)
+	res, _ = m.openSaveQuery()
+	m = res.(Model)
+	res, _ = m.openQueryInEditor("SELECT 2", "q2", "SELECT 2")
+	m = res.(Model)
+	res, _ = m.Update(types.SavedQuerySavedMsg{Name: "q1", Query: "SELECT 1"})
+	if got := res.(Model).SavedName; got != "q2" {
+		t.Errorf("the late save rebound the tab to %q", got)
+	}
+}

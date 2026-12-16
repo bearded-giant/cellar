@@ -194,6 +194,10 @@ func (m Model) openQueryInEditor(content, savedName, baseline string) (tea.Model
 		// replaced in place: the slot's name and cursor belonged to the old content
 		m.QueryTabs[m.QueryTabActive].Name = "untitled"
 		m.QueryTabs[m.QueryTabActive].Row, m.QueryTabs[m.QueryTabActive].Col = 0, 0
+		// a save still in flight for the old content would rebind the new one to its name
+		if m.SavePendingTab == m.QueryTabActive {
+			m.SavePendingTab = -1
+		}
 	}
 	m.EditorContent = content
 	m.SavedName = savedName

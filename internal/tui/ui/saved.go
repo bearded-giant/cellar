@@ -17,6 +17,9 @@ func (m Model) openSaveQuery() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.EditorContent = q
+	if m.savePending() {
+		return m, nil
+	}
 	// bound to a saved query already: re-save in place, no name prompt
 	if m.SavedName != "" {
 		m.SavePendingTab = m.QueryTabActive
@@ -34,7 +37,19 @@ func (m Model) openSaveQueryAs() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.EditorContent = q
+	if m.savePending() {
+		return m, nil
+	}
 	return m.promptSaveQuery()
+}
+
+// one slot pins a save to its tab, so a second save would take the first one's result as its own
+func (m *Model) savePending() bool {
+	if m.SavePendingTab < 0 {
+		return false
+	}
+	m.StatusMsg = "Save in progress — try again in a moment"
+	return true
 }
 
 // promptSaveQuery opens the name prompt pre-filled with the current tab name.
