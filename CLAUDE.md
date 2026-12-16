@@ -14,11 +14,26 @@ Go 1.25+. Everything runs through the Makefile or `go` directly.
 - Install: `make install` (→ `~/.local/bin`, tagged version) / `make install-dev` (dev-`<sha>` marker). `PREFIX=/somewhere make install` to relocate.
 - Test all: `make test` (`go test ./...`) — race: `make race`
 - Single package: `go test ./drivers` — single test: `go test ./drivers -run TestIsQueryMutation`
-- Postgres integration tests: `make test-pg` (`scripts/test-postgres.sh [-i image] [-r pattern]`) starts a throwaway TLS-only server in Docker and runs them. They are skipped in `go test ./...` unless `CELLAR_PG_URL` points at a server whose role has CREATEDB and pg_signal_backend. Run them after any change to `drivers/postgres.go` or the SSH dialer; sqlmock cannot see catalog-query or session bugs.
+- Postgres integration tests: `make test-pg` (`scripts/test-postgres.sh [-i image] [-r pattern]`) starts a throwaway TLS-only server in Docker and runs them. They are skipped in `go test ./...` unless `CELLAR_PG_URL` points at a server whose role has CREATEDB and pg_signal_backend. Run them after any change to `drivers/postgres.go` or the SSH dialer; sqlmock cannot see catalog-query or session bugs. For a hosted server, see "Live run against Neon" below.
 - Vet: `make vet`. Lint (CI gate): `golangci-lint run` — config in `.golangci.yml` (v2 format, so golangci-lint v2; safe variant + gosec/sqlclosecheck/rowserrcheck, gosec off for tests). `golangci-lint fmt` fixes import grouping. No lint make target; run the binary directly, or `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run` without an install.
 - CI (`.github/workflows/ci.yml`) runs golangci-lint, `go test ./...`, `go build ./...` on PRs and pushes to `main`. Releases fire on pushed `vX.Y.Z` tags via goreleaser.
 
 Version is injected at build time via `-ldflags -X main.version=...`; don't hardcode it.
+
+### Live run against Neon
+
+Docker covers stock Postgres. Neon adds what it cannot: hostname routing by TLS server name, `channel_binding=require`, a compute that scales to zero, and a PgBouncer host. Run this after a change to connect, TLS, session or cancel code in `drivers/postgres.go`. The steps use the Neon MCP connector (tool names below); the Neon console has the same steps for a run by hand.
+
+1. Ask the user first and name the project. One answer covers the branch and its deletion: the connector refuses `delete_branch` without the user's say-so.
+2. `create_branch` on that project with the smallest compute (`min_cu` and `max_cu` 0.25). Never run against the default branch: the suite creates a database and a `cellar_it` schema.
+3. `create_postgres_role` on the branch with default access. It joins `neon_superuser`, which has what the suite needs (create a database, terminate a backend).
+4. `get_connection_string` for that role. It returns the `-pooler` host; drop `-pooler` from the hostname for the direct one.
+5. Put the URL in a file outside the repo and `source` it (the query string has `&`), then `CELLAR_PG_URL="$URL" go test ./drivers ./helpers -run Integration -count=1 -v`.
+6. `delete_branch`, then `list_branches` to confirm only the default is left. The role and its password go with the branch.
+
+Expect every test to pass on the direct host. On the `-pooler` host only `TestPostgresIntegration_SessionReopensAfterDrop` fails, for the reason in the pinned-session bullet under the Postgres driver section.
+
+For the TUI itself, keep the real config out of it: `XDG_CONFIG_HOME=<tmp dir> cellar --add-connection --name neon --url "$URL"`, then start `cellar` under the same variable. A detached tmux session takes keys with `send-keys` and shows the screen with `capture-pane`; send a `;` as `send-keys -H 3b`, because tmux eats a trailing one as its own separator.
 
 ## Architecture
 
