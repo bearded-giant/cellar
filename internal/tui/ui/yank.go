@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"encoding/csv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -54,7 +55,13 @@ func (m Model) yankRow() string {
 	for c := range m.Browse.Columns {
 		cells[c] = displayCell(m.cellValue(m.Browse.RowCursor, c))
 	}
-	return strings.Join(cells, "\t")
+	// quoted where a cell holds a tab, newline or quote, so a paste keeps the row's shape
+	var b strings.Builder
+	w := csv.NewWriter(&b)
+	w.Comma = '\t'
+	_ = w.Write(cells)
+	w.Flush()
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 // yankStatement is the editor's ctrl+y payload: the whole ';'-delimited

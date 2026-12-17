@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strings"
+	"unicode"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -174,6 +175,32 @@ func (m Model) openCommandPalette() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// whitespace separates; double quotes group and are dropped, so a path keeps its spaces
+func splitCommandLine(line string) []string {
+	var fields []string
+	var cur strings.Builder
+	quoted, started := false, false
+	for _, r := range line {
+		switch {
+		case r == '"':
+			quoted, started = !quoted, true
+		case unicode.IsSpace(r) && !quoted:
+			if started {
+				fields = append(fields, cur.String())
+				cur.Reset()
+				started = false
+			}
+		default:
+			cur.WriteRune(r)
+			started = true
+		}
+	}
+	if started {
+		fields = append(fields, cur.String())
+	}
+	return fields
+}
+
 func (m Model) handleCommandScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
@@ -185,7 +212,7 @@ func (m Model) handleCommandScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.Screen = m.CommandReturn
 			return m, nil
 		}
-		fields := strings.Fields(line)
+		fields := splitCommandLine(line)
 		cmdDef := lookupPaletteCommand(strings.ToLower(fields[0]))
 		if cmdDef == nil {
 			m.CommandErr = "unknown command: " + fields[0]

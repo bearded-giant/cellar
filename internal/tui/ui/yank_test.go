@@ -62,3 +62,15 @@ func TestYankCell_HandlesSentinel(t *testing.T) {
 		t.Errorf("yankCell sentinel = %q, want NULL", got)
 	}
 }
+
+func TestYankRow_KeepsATabOrNewlineInsideItsCell(t *testing.T) {
+	m := gridModel()
+	m.Browse.Rows = [][]string{{"1", "a\tb"}, {"2", "line one\nline two"}, {"3", `say "hi"`}}
+	want := []string{"1\t\"a\tb\"", "2\t\"line one\nline two\"", "3\t\"say \"\"hi\"\"\""}
+	for i, w := range want {
+		m.Browse.RowCursor = i
+		if got := m.yankRow(); got != w {
+			t.Errorf("row %d: yankRow = %q, want %q (quoted, so a paste keeps one row and two cells)", i, got, w)
+		}
+	}
+}

@@ -764,11 +764,16 @@ func elapsedSuffix(d time.Duration) string {
 
 // queryStatusLine reports the last execution status (e.g. "Query OK — 2 rows"),
 // shown between the editor and the results in place of a grid title.
-func (m Model) queryStatusLine() string {
+func (m Model) queryStatusLine(width int) string {
 	msg := m.StatusMsg
 	if strings.TrimSpace(msg) == "" {
 		msg = "Ready — ctrl+enter to run"
 	}
+	// one row always: a wrapped status would push the results grid down
+	if m.QueryRunning {
+		width -= 2
+	}
+	msg = truncateRunes(msg, width)
 	if m.QueryRunning {
 		return successStyle.Render(m.Spinner.View() + " " + msg)
 	}
@@ -847,7 +852,7 @@ func (m Model) viewEditor() string {
 		top = append(top, edLines...)
 		top = append(top, m.renderCompletions(rw, completionAreaRows)...)
 	}
-	top = append(top, rule, "", m.queryStatusLine())
+	top = append(top, rule, "", m.queryStatusLine(rw))
 
 	// footer pinned to the bottom: blank, rule, blank, keybinds
 	foot := []string{"", rule, "", m.editorFooter(rw)}

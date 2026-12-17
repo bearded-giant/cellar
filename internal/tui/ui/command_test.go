@@ -124,3 +124,33 @@ func TestPalette_BackupImportQuitSettings(t *testing.T) {
 		t.Errorf("settings command: screen %v return %v", m.Screen, m.SettingsReturn)
 	}
 }
+
+func TestSplitCommandLine(t *testing.T) {
+	cases := map[string][]string{
+		`backup`:                          {"backup"},
+		`set  QueryRowLimit   100`:        {"set", "QueryRowLimit", "100"},
+		`import "/tmp/my  backup.tar.gz"`: {"import", "/tmp/my  backup.tar.gz"},
+		`set BackupDir ""`:                {"set", "BackupDir", ""},
+		`import /tmp/it's.tar.gz`:         {"import", "/tmp/it's.tar.gz"},
+		`import "/tmp/unclosed path`:      {"import", "/tmp/unclosed path"},
+		`backup /a/"b  c"/d`:              {"backup", "/a/b  c/d"},
+	}
+	for line, want := range cases {
+		got := splitCommandLine(line)
+		if strings.Join(got, "|") != strings.Join(want, "|") || len(got) != len(want) {
+			t.Errorf("splitCommandLine(%q) = %q, want %q", line, got, want)
+		}
+	}
+}
+
+func TestQueryStatusLine_StaysOnOneRow(t *testing.T) {
+	m := browseModel()
+	m.StatusMsg = strings.Repeat("x", 300)
+	if got := m.queryStatusLine(40); !strings.Contains(got, strings.Repeat("x", 39)+"…") || strings.Contains(got, strings.Repeat("x", 40)) {
+		t.Errorf("status line not cut to the pane: %q", got)
+	}
+	m.StatusMsg = "short"
+	if got := m.queryStatusLine(40); !strings.Contains(got, "short") {
+		t.Errorf("a short status changed: %q", got)
+	}
+}
