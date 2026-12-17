@@ -824,6 +824,10 @@ func (m Model) viewEditor() string {
 	if m.CurrentConn != nil {
 		title += dimStyle.Render("  ·  " + m.CurrentConn.Name)
 	}
+	// before the focus hint: a narrow pane cuts the line at its right edge
+	if tx := m.txBadge(); tx != "" {
+		title += "  " + tx
+	}
 	switch m.Focus {
 	case types.FocusGrid:
 		title += dimStyle.Render("   results — tab to schema/editor")

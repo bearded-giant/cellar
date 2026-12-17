@@ -49,3 +49,19 @@ func TestDisconnectConfirmWarnsAboutOpenTransaction(t *testing.T) {
 		t.Errorf("no warning without a transaction: %q", got)
 	}
 }
+
+// the editor is where a transaction is typed: its own header must show one, the browse status bar is off screen
+func TestEditorHeaderShowsTransactionState(t *testing.T) {
+	m := editorWithUnrunText(t)
+	if strings.Contains(m.viewEditor(), "TXN") {
+		t.Error("idle session: no transaction badge in the editor")
+	}
+	m.ActiveDriver = txDriver{Driver: m.ActiveDriver, status: "open"}
+	if got := m.viewEditor(); !strings.Contains(got, "TXN") || strings.Contains(got, "TXN FAILED") {
+		t.Error("open transaction: the editor header shows no TXN badge")
+	}
+	m.ActiveDriver = txDriver{Driver: m.ActiveDriver, status: "failed"}
+	if !strings.Contains(m.viewEditor(), "TXN FAILED") {
+		t.Error("failed transaction: the editor header shows no TXN FAILED badge")
+	}
+}
