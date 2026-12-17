@@ -32,6 +32,8 @@ type browseState struct {
 	Databases  []string
 	TablesByDB map[string]map[string][]string // db -> group(schema) -> tables
 	ViewsByDB  map[string]map[string][]string // db -> group(schema) -> views
+	FuncsByDB  map[string]map[string][]string // db -> group(schema) -> function signatures
+	ProcsByDB  map[string]map[string][]string // db -> group(schema) -> procedure signatures
 	Expanded   map[string]bool                // node key -> expanded
 
 	Nodes   []treeNode // flattened visible set, rebuilt on tree change
@@ -93,6 +95,8 @@ func (m *Model) initBrowse(driver drivers.Driver) {
 		UseSchemas: useSchemas,
 		TablesByDB: map[string]map[string][]string{},
 		ViewsByDB:  map[string]map[string][]string{},
+		FuncsByDB:  map[string]map[string][]string{},
+		ProcsByDB:  map[string]map[string][]string{},
 		Expanded:   map[string]bool{},
 		Limit:      m.pageSize(),
 	}
@@ -274,6 +278,7 @@ func (m Model) handleDatabasesLoadedMsg(msg types.DatabasesLoadedMsg) (tea.Model
 		return m, tea.Batch(
 			m.Cmds.LoadTables(m.ActiveDriver, target),
 			m.Cmds.LoadViews(m.ActiveDriver, target),
+			m.Cmds.LoadRoutines(m.ActiveDriver, target),
 		)
 	}
 	m.rebuildTree()
@@ -303,6 +308,24 @@ func (m Model) handleViewsLoadedMsg(msg types.ViewsLoadedMsg) (tea.Model, tea.Cm
 		m.Browse.ViewsByDB = map[string]map[string][]string{}
 	}
 	m.Browse.ViewsByDB[msg.DB] = msg.Views
+	m.rebuildTree()
+	return m, nil
+}
+
+// a tree without its functions is still a tree: the failure goes to the status line, not the grid
+func (m Model) handleRoutinesLoadedMsg(msg types.RoutinesLoadedMsg) (tea.Model, tea.Cmd) {
+	if msg.Err != nil {
+		m.StatusMsg = "Functions not loaded: " + msg.Err.Error()
+		return m, nil
+	}
+	if m.Browse.FuncsByDB == nil {
+		m.Browse.FuncsByDB = map[string]map[string][]string{}
+	}
+	if m.Browse.ProcsByDB == nil {
+		m.Browse.ProcsByDB = map[string]map[string][]string{}
+	}
+	m.Browse.FuncsByDB[msg.DB] = msg.Functions
+	m.Browse.ProcsByDB[msg.DB] = msg.Procedures
 	m.rebuildTree()
 	return m, nil
 }

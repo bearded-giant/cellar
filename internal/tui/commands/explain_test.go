@@ -107,3 +107,47 @@ func TestQueryResults_CarryTheServerNotices(t *testing.T) {
 		t.Errorf("a driver without notices gave %q", msg.Notices)
 	}
 }
+
+type routineDriver struct {
+	*stubDriver
+	procErr error
+}
+
+func (routineDriver) SupportsProgramming() bool { return true }
+func (routineDriver) GetFunctions(string) (map[string][]string, error) {
+	return map[string][]string{"public": {"add(integer, integer)"}}, nil
+}
+func (d routineDriver) GetProcedures(string) (map[string][]string, error) {
+	return map[string][]string{"public": {"touch(integer)"}}, d.procErr
+}
+func (routineDriver) GetFunctionDefinition(_, name string) (string, error) {
+	return "function " + name, nil
+}
+func (routineDriver) GetProcedureDefinition(_, name string) (string, error) {
+	return "procedure " + name, nil
+}
+
+func TestLoadRoutines(t *testing.T) {
+	c := &Commands{}
+	msg := c.LoadRoutines(routineDriver{stubDriver: &stubDriver{}}, "app")().(types.RoutinesLoadedMsg)
+	if msg.Err != nil || msg.DB != "app" || len(msg.Functions["public"]) != 1 || len(msg.Procedures["public"]) != 1 {
+		t.Errorf("msg = %+v", msg)
+	}
+	if msg := c.LoadRoutines(&stubDriver{}, "app")().(types.RoutinesLoadedMsg); msg.Err != nil || msg.Functions != nil || msg.DB != "app" {
+		t.Errorf("a driver without routines gave %+v, want an empty result", msg)
+	}
+	failing := routineDriver{stubDriver: &stubDriver{}, procErr: context.DeadlineExceeded}
+	if msg := c.LoadRoutines(failing, "app")().(types.RoutinesLoadedMsg); msg.Err == nil {
+		t.Error("a failed procedure list must surface")
+	}
+
+	d := routineDriver{stubDriver: &stubDriver{}}
+	fn := c.LoadRoutineDefinition(d, "app", "public.add(integer, integer)", false)().(types.RoutineDefinitionLoadedMsg)
+	if fn.Name != "public.add(integer, integer)" || fn.Definition != "function public.add(integer, integer)" {
+		t.Errorf("function definition msg = %+v", fn)
+	}
+	proc := c.LoadRoutineDefinition(d, "app", "public.touch(integer)", true)().(types.RoutineDefinitionLoadedMsg)
+	if proc.Definition != "procedure public.touch(integer)" {
+		t.Errorf("procedure definition msg = %+v", proc)
+	}
+}

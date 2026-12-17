@@ -71,7 +71,7 @@ func (m Model) helpLines() []string {
 			{"enter  →/l", "open table / expand"},
 			{"←/h", "collapse"},
 			{"/", "fuzzy search"},
-			{"i", "inspect object (columns / indexes / FKs / DDL)"},
+			{"i", "inspect object (columns / indexes / FKs / DDL, a function's source)"},
 			{"g / G", "top / bottom"},
 			{"tab", "focus grid"},
 		}},

@@ -128,14 +128,15 @@ type Model struct {
 	// Insp is the floating object inspector (i): tabbed schema metadata + DDL
 	// for a table or view, composited like the peek. InspTarget is the
 	// driver-qualified ref the lazy tab loads key against.
-	InspOpen   bool
-	InspIsView bool
-	InspDB     string
-	InspTarget string
-	InspLabel  string
-	InspTabs   []inspectorTab
-	InspTab    int
-	InspScroll int
+	InspOpen    bool
+	InspIsView  bool
+	InspRoutine string // "function" or "procedure" when the object is one
+	InspDB      string
+	InspTarget  string
+	InspLabel   string
+	InspTabs    []inspectorTab
+	InspTab     int
+	InspScroll  int
 
 	// SidebarHidden hides the editor's schema tree pane (ctrl+b); zero value =
 	// shown. Persisted per connection with the query buffers.

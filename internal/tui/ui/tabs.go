@@ -96,6 +96,8 @@ func (m Model) freshTab() browseState {
 		Databases:  b.Databases,
 		TablesByDB: b.TablesByDB,
 		ViewsByDB:  b.ViewsByDB,
+		FuncsByDB:  b.FuncsByDB,
+		ProcsByDB:  b.ProcsByDB,
 		Expanded:   b.Expanded,
 		Nodes:      b.Nodes,
 		Cursor:     b.Cursor,

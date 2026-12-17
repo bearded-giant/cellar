@@ -860,12 +860,51 @@ func (db *Postgres) FormatPlaceholder(index int) string {
 	return fmt.Sprintf("$%d", index)
 }
 
-func (db *Postgres) GetFunctions(_ string) (map[string][]string, error) {
-	return nil, errors.New("not implemented")
+// the signature is the name: overloads share one, and oidvectortypes spells it the same in the list and the lookup.
+// system schemas and extension members are left out: they run to thousands and would bury every tree filter
+const pgRoutinesQuery = `SELECT n.nspname, p.proname || '(' || oidvectortypes(p.proargtypes) || ')' FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE strpos($1, p.prokind::text) > 0 AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e') ORDER BY 1, 2`
+
+const pgRoutineDefinitionQuery = `SELECT pg_get_functiondef(p.oid) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1 AND p.proname || '(' || oidvectortypes(p.proargtypes) || ')' = $2`
+
+func (db *Postgres) routines(database, kinds string) (map[string][]string, error) {
+	if database == "" {
+		return nil, errors.New("database name is required")
+	}
+	conn, err := db.connectionFor(database)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := queryStrings(conn, pgRoutinesQuery, kinds)
+	if err != nil {
+		return nil, err
+	}
+	routines := make(map[string][]string)
+	for _, row := range rows[1:] {
+		routines[row[0]] = append(routines[row[0]], row[1])
+	}
+	return routines, nil
 }
 
-func (db *Postgres) GetProcedures(_ string) (map[string][]string, error) {
-	return nil, errors.New("not implemented")
+func (db *Postgres) routineDefinition(database, ref string) (string, error) {
+	conn, schema, signature, err := db.tableConn(database, ref)
+	if err != nil {
+		return "", err
+	}
+	var definition string
+	err = conn.QueryRow(pgRoutineDefinitionQuery, schema, signature).Scan(&definition)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("%s not found", ref)
+	}
+	return strings.TrimSpace(definition), err
+}
+
+// plain and window functions; an aggregate has no body to show
+func (db *Postgres) GetFunctions(database string) (map[string][]string, error) {
+	return db.routines(database, "fw")
+}
+
+func (db *Postgres) GetProcedures(database string) (map[string][]string, error) {
+	return db.routines(database, "p")
 }
 
 func (db *Postgres) GetViews(database string) (map[string][]string, error) {
@@ -907,19 +946,19 @@ func (db *Postgres) GetViews(database string) (map[string][]string, error) {
 }
 
 func (db *Postgres) SupportsProgramming() bool {
-	return false
+	return true
 }
 
 func (db *Postgres) UseSchemas() bool {
 	return true
 }
 
-func (db *Postgres) GetFunctionDefinition(_ string, _ string) (string, error) {
-	return "", errors.New("not implemented")
+func (db *Postgres) GetFunctionDefinition(database string, name string) (string, error) {
+	return db.routineDefinition(database, name)
 }
 
-func (db *Postgres) GetProcedureDefinition(_ string, _ string) (string, error) {
-	return "", errors.New("not implemented")
+func (db *Postgres) GetProcedureDefinition(database string, name string) (string, error) {
+	return db.routineDefinition(database, name)
 }
 
 func (db *Postgres) GetViewDefinition(database string, name string) (string, error) {

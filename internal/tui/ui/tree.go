@@ -16,7 +16,20 @@ const (
 	kindGroup
 	kindTable
 	kindView
+	kindFunction
+	kindProcedure
 )
+
+// the object groups a scope lists after its tables, each under its own node
+type treeExtra struct {
+	label   string
+	kind    nodeKind
+	byGroup map[string][]string
+}
+
+func (e treeExtra) hasMatch(match func(string) bool) bool {
+	return loadedHasMatch(e.byGroup, match)
+}
 
 type treeNode struct {
 	Key      string // unique expand-state key
@@ -44,9 +57,21 @@ func flattenTree(b browseState) []treeNode {
 	var nodes []treeNode
 	for _, db := range b.Databases {
 		groups, loaded := b.TablesByDB[db]
-		views := b.ViewsByDB[db]
+		extras := []treeExtra{
+			{"views", kindView, b.ViewsByDB[db]},
+			{"functions", kindFunction, b.FuncsByDB[db]},
+			{"procedures", kindProcedure, b.ProcsByDB[db]},
+		}
+		extraMatch := func() bool {
+			for _, e := range extras {
+				if e.hasMatch(match) {
+					return true
+				}
+			}
+			return false
+		}
 		dbMatches := match(db)
-		if filtering && !dbMatches && !loadedHasMatch(groups, match) && !loadedHasMatch(views, match) {
+		if filtering && !dbMatches && !loadedHasMatch(groups, match) && !extraMatch() {
 			continue
 		}
 		dbExpanded := b.Expanded[db] || (filtering && loaded)
@@ -59,15 +84,21 @@ func flattenTree(b browseState) []treeNode {
 		}
 
 		if b.UseSchemas {
-			for _, g := range unionKeys(groups, views) {
+			keyed := []map[string][]string{groups}
+			for _, e := range extras {
+				keyed = append(keyed, e.byGroup)
+			}
+			for _, g := range unionKeys(keyed...) {
 				gMatches := match(g)
-				tableMatch := anyMatch(groups[g], match)
-				viewMatch := anyMatch(views[g], match)
-				if filtering && !dbMatches && !gMatches && !tableMatch && !viewMatch {
+				childMatch := anyMatch(groups[g], match)
+				for _, e := range extras {
+					childMatch = childMatch || anyMatch(e.byGroup[g], match)
+				}
+				if filtering && !dbMatches && !gMatches && !childMatch {
 					continue
 				}
 				gKey := db + treeKeySep + g
-				gExpanded := b.Expanded[gKey] || (filtering && (dbMatches || gMatches || tableMatch || viewMatch))
+				gExpanded := b.Expanded[gKey] || (filtering && (dbMatches || gMatches || childMatch))
 				nodes = append(nodes, treeNode{
 					Key: gKey, Label: g, Kind: kindGroup, Depth: 1,
 					DB: db, Group: g, Expanded: gExpanded, HasKids: true,
@@ -84,7 +115,9 @@ func flattenTree(b browseState) []treeNode {
 						DB: db, Group: g, Table: g + "." + t,
 					})
 				}
-				nodes = appendViewNodes(nodes, b, filtering, dbMatches || gMatches, match, gKey, db, g, views[g], 2)
+				for _, e := range extras {
+					nodes = appendExtraNodes(nodes, b, filtering, dbMatches || gMatches, match, gKey, db, g, e, e.byGroup[g], 2)
+				}
 			}
 			continue
 		}
@@ -103,69 +136,68 @@ func flattenTree(b browseState) []treeNode {
 				DB: db, Table: t,
 			})
 		}
-		var flat []string
-		for _, g := range sortedKeys(views) {
-			flat = append(flat, views[g]...)
+		for _, e := range extras {
+			var flat []string
+			for _, g := range sortedKeys(e.byGroup) {
+				flat = append(flat, e.byGroup[g]...)
+			}
+			nodes = appendExtraNodes(nodes, b, filtering, dbMatches, match, db, db, "", e, flat, 1)
 		}
-		nodes = appendViewNodes(nodes, b, filtering, dbMatches, match, db, db, "", flat, 1)
 	}
 	return nodes
 }
 
-// appendViewNodes adds a "views" group (and its children when expanded) after a
-// scope's tables. Absent entirely when the scope has no views; view refs are
-// schema-qualified when group is set (schema drivers), bare otherwise. The
-// group key embeds an empty segment so it can never collide with a table key.
-func appendViewNodes(nodes []treeNode, b browseState, filtering, ancestorMatch bool, match func(string) bool, parentKey, db, group string, views []string, depth int) []treeNode {
+// appendExtraNodes adds a group node ("views", "functions", "procedures") and
+// its children when expanded, after a scope's tables. Absent entirely when the
+// scope has none; refs are schema-qualified when group is set (schema drivers),
+// bare otherwise. The group key embeds an empty segment so it can never collide
+// with a table key.
+func appendExtraNodes(nodes []treeNode, b browseState, filtering, ancestorMatch bool, match func(string) bool, parentKey, db, group string, extra treeExtra, names []string, depth int) []treeNode {
 	if filtering && !ancestorMatch {
 		var keep []string
-		for _, v := range views {
+		for _, v := range names {
 			if match(v) {
 				keep = append(keep, v)
 			}
 		}
-		views = keep
+		names = keep
 	}
-	if len(views) == 0 {
+	if len(names) == 0 {
 		return nodes
 	}
-	key := parentKey + treeKeySep + treeKeySep + "views"
+	key := parentKey + treeKeySep + treeKeySep + extra.label
 	expanded := b.Expanded[key] || filtering
 	nodes = append(nodes, treeNode{
-		Key: key, Label: "views", Kind: kindGroup, Depth: depth,
+		Key: key, Label: extra.label, Kind: kindGroup, Depth: depth,
 		DB: db, Group: group, Expanded: expanded, HasKids: true,
 	})
 	if !expanded {
 		return nodes
 	}
-	for _, v := range sortedCopy(views) {
+	for _, v := range sortedCopy(names) {
 		ref := v
 		if group != "" {
 			ref = group + "." + v
 		}
 		nodes = append(nodes, treeNode{
-			Key: key + treeKeySep + v, Label: v, Kind: kindView, Depth: depth + 1,
+			Key: key + treeKeySep + v, Label: v, Kind: extra.kind, Depth: depth + 1,
 			DB: db, Group: group, Table: ref,
 		})
 	}
 	return nodes
 }
 
-// unionKeys returns the sorted union of both maps' keys (a schema can hold only
-// views, so the schema tier can't iterate tables alone).
-func unionKeys(a, b map[string][]string) []string {
+// unionKeys returns the sorted union of the maps' keys (a schema can hold only
+// views or functions, so the schema tier can't iterate tables alone).
+func unionKeys(maps ...map[string][]string) []string {
 	seen := map[string]bool{}
 	var keys []string
-	for k := range a {
-		if !seen[k] {
-			seen[k] = true
-			keys = append(keys, k)
-		}
-	}
-	for k := range b {
-		if !seen[k] {
-			seen[k] = true
-			keys = append(keys, k)
+	for _, m := range maps {
+		for k := range m {
+			if !seen[k] {
+				seen[k] = true
+				keys = append(keys, k)
+			}
 		}
 	}
 	sort.Strings(keys)
@@ -254,6 +286,8 @@ func (m Model) handleBrowseTreeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch node.Kind {
 		case kindTable, kindView:
 			return m.openTable(node)
+		case kindFunction, kindProcedure:
+			return m.openRoutineInspector(node)
 		case kindDB:
 			if m.Browse.Expanded[node.Key] {
 				m.Browse.Expanded[node.Key] = false
@@ -266,6 +300,7 @@ func (m Model) handleBrowseTreeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, tea.Batch(
 					m.Cmds.LoadTables(m.ActiveDriver, node.DB),
 					m.Cmds.LoadViews(m.ActiveDriver, node.DB),
+					m.Cmds.LoadRoutines(m.ActiveDriver, node.DB),
 				)
 			}
 		case kindGroup:
@@ -286,8 +321,11 @@ func (m Model) handleBrowseTreeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		node := m.Browse.Nodes[m.Browse.Cursor]
-		if node.Kind == kindTable || node.Kind == kindView {
+		switch node.Kind {
+		case kindTable, kindView:
 			return m.openInspector(node.DB, node.Table, node.Label, node.Kind == kindView)
+		case kindFunction, kindProcedure:
+			return m.openRoutineInspector(node)
 		}
 	}
 	if m.Browse.Cursor >= len(m.Browse.Nodes) {
@@ -349,6 +387,8 @@ func treeIcon(n treeNode) string {
 		return "• "
 	case kindView:
 		return "◇ "
+	case kindFunction, kindProcedure:
+		return "ƒ "
 	}
 	if n.Expanded {
 		return "▾ "

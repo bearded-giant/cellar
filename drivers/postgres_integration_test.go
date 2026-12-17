@@ -618,3 +618,64 @@ func TestPostgresIntegration_NoticesFollowTheEditorStatement(t *testing.T) {
 		t.Errorf("a noisy loop kept %d notices, last %q; want the first %d and a marker", len(got), got[len(got)-1], pgMaxNotices)
 	}
 }
+
+func TestPostgresIntegration_RoutinesListAndDefine(t *testing.T) {
+	pg := pgIntegration(t)
+	pgFixtureSchema(t, pg)
+	for _, stmt := range []string{
+		`CREATE FUNCTION cellar_it.add(a int, b int) RETURNS int LANGUAGE sql AS 'SELECT a + b'`,
+		`CREATE FUNCTION cellar_it.add(a text, b text) RETURNS text LANGUAGE sql AS 'SELECT a || b'`,
+		`CREATE FUNCTION cellar_it."Mixed.Name"(m cellar_it.mood) RETURNS int LANGUAGE sql AS 'SELECT 1'`,
+		`CREATE PROCEDURE cellar_it.touch(x int) LANGUAGE plpgsql AS $$ BEGIN NULL; END $$`,
+		`CREATE AGGREGATE cellar_it.total(int) (SFUNC = int4pl, STYPE = int)`,
+	} {
+		mustExec(t, pg, stmt)
+	}
+	db := pg.CurrentDatabase
+
+	funcs, err := pg.GetFunctions(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFuncs := []string{"Mixed.Name(cellar_it.mood)", "add(integer, integer)", "add(text, text)"}
+	if fmt.Sprint(funcs["cellar_it"]) != fmt.Sprint(wantFuncs) {
+		t.Errorf("functions = %q, want %q (overloads apart, no aggregate)", funcs["cellar_it"], wantFuncs)
+	}
+	if len(funcs["pg_catalog"]) != 0 || len(funcs["information_schema"]) != 0 {
+		t.Error("system schemas must stay out of the function list")
+	}
+	procs, err := pg.GetProcedures(db)
+	if err != nil || fmt.Sprint(procs["cellar_it"]) != "[touch(integer)]" {
+		t.Errorf("procedures = %q err = %v", procs["cellar_it"], err)
+	}
+
+	for ref, want := range map[string]string{
+		"cellar_it.add(text, text)":            "FUNCTION cellar_it.add(a text, b text)",
+		"cellar_it.add(integer, integer)":      "FUNCTION cellar_it.add(a integer, b integer)",
+		"cellar_it.Mixed.Name(cellar_it.mood)": `FUNCTION cellar_it."Mixed.Name"(m cellar_it.mood)`,
+	} {
+		def, err := pg.GetFunctionDefinition(db, ref)
+		if err != nil || !strings.Contains(def, want) {
+			t.Errorf("definition of %s = %q err = %v, want it to hold %q", ref, def, err, want)
+		}
+	}
+	if def, err := pg.GetProcedureDefinition(db, "cellar_it.touch(integer)"); err != nil || !strings.Contains(def, "PROCEDURE cellar_it.touch(IN x integer)") {
+		t.Errorf("procedure definition = %q err = %v", def, err)
+	}
+	if _, err := pg.GetFunctionDefinition(db, "cellar_it.nope()"); err == nil {
+		t.Error("a missing function must be an error")
+	}
+	if _, err := pg.GetFunctionDefinition(db, "cellar_it.total(integer)"); err == nil {
+		t.Error("an aggregate has no definition to show: want an error, not a server failure passed off as source")
+	}
+
+	// an extension's functions are not the user's: contrib is not on every server, so only checked where it installs
+	if _, err := pg.ExecuteDMLStatement(context.Background(), "CREATE EXTENSION pgcrypto SCHEMA cellar_it"); err != nil {
+		t.Logf("pgcrypto not installable here, extension filter not checked: %v", err)
+		return
+	}
+	funcs, err = pg.GetFunctions(db)
+	if err != nil || fmt.Sprint(funcs["cellar_it"]) != fmt.Sprint(wantFuncs) {
+		t.Errorf("with an extension in the schema, functions = %q err = %v, want only %q", funcs["cellar_it"], err, wantFuncs)
+	}
+}

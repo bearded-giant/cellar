@@ -53,6 +53,24 @@ func (m Model) openInspector(db, target, label string, isView bool) (tea.Model, 
 	return m, m.loadInspectorTab()
 }
 
+// a function or procedure has one thing to show: its source
+func (m Model) openRoutineInspector(node treeNode) (tea.Model, tea.Cmd) {
+	if m.ActiveDriver == nil {
+		return m, nil
+	}
+	m.closeInspector()
+	m.InspOpen = true
+	m.InspRoutine = "function"
+	if node.Kind == kindProcedure {
+		m.InspRoutine = "procedure"
+	}
+	m.InspDB = node.DB
+	m.InspTarget = node.Table
+	m.InspLabel = node.Label
+	m.InspTabs = []inspectorTab{{title: "Definition"}}
+	return m, m.loadInspectorTab()
+}
+
 // openInspectorFromGrid inspects the object behind the current grid — the
 // loaded browse table/view; query results carry no table context.
 func (m Model) openInspectorFromGrid() (tea.Model, tea.Cmd) {
@@ -66,6 +84,7 @@ func (m Model) openInspectorFromGrid() (tea.Model, tea.Cmd) {
 func (m *Model) closeInspector() {
 	m.InspOpen = false
 	m.InspIsView = false
+	m.InspRoutine = ""
 	m.InspDB = ""
 	m.InspTarget = ""
 	m.InspLabel = ""
@@ -79,6 +98,9 @@ func (m *Model) closeInspector() {
 func (m *Model) loadInspectorTab() tea.Cmd {
 	if m.InspTab >= len(m.InspTabs) || m.InspTabs[m.InspTab].loaded {
 		return nil
+	}
+	if m.InspRoutine != "" {
+		return m.Cmds.LoadRoutineDefinition(m.ActiveDriver, m.InspDB, m.InspTarget, m.InspRoutine == "procedure")
 	}
 	if m.InspIsView {
 		switch m.InspTab {
@@ -104,6 +126,9 @@ func (m *Model) loadInspectorTab() tea.Cmd {
 
 // inspectorMetaTab maps a LoadMeta kind to the tab it fills (-1 = not shown).
 func (m Model) inspectorMetaTab(kind commands.MetaKind) int {
+	if m.InspRoutine != "" {
+		return -1
+	}
 	if m.InspIsView {
 		if kind == commands.MetaColumns {
 			return inspViewColumns
@@ -143,7 +168,7 @@ func (m Model) handleMetaLoadedMsg(msg types.MetaLoadedMsg) (tea.Model, tea.Cmd)
 }
 
 func (m Model) handleTableDDLLoadedMsg(msg types.TableDDLLoadedMsg) (tea.Model, tea.Cmd) {
-	if !m.InspOpen || m.InspIsView || msg.Table != m.InspTarget {
+	if !m.InspOpen || m.InspIsView || m.InspRoutine != "" || msg.Table != m.InspTarget {
 		return m, nil
 	}
 	fillInspectorText(&m.InspTabs[inspTableDDL], msg.DDL, msg.Err)
@@ -155,6 +180,14 @@ func (m Model) handleViewDefinitionLoadedMsg(msg types.ViewDefinitionLoadedMsg) 
 		return m, nil
 	}
 	fillInspectorText(&m.InspTabs[inspViewDefinition], msg.Definition, msg.Err)
+	return m, nil
+}
+
+func (m Model) handleRoutineDefinitionLoadedMsg(msg types.RoutineDefinitionLoadedMsg) (tea.Model, tea.Cmd) {
+	if !m.InspOpen || m.InspRoutine == "" || msg.Name != m.InspTarget {
+		return m, nil
+	}
+	fillInspectorText(&m.InspTabs[0], msg.Definition, msg.Err)
 	return m, nil
 }
 
@@ -340,6 +373,9 @@ func (m Model) renderInspector() string {
 	kind := "table"
 	if m.InspIsView {
 		kind = "view"
+	}
+	if m.InspRoutine != "" {
+		kind = m.InspRoutine
 	}
 	lines := m.inspectorDisplayLines()
 	start, end := offsetWindow(len(lines), m.InspScroll, bodyH)

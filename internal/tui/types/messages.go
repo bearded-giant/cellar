@@ -56,6 +56,23 @@ type ViewsLoadedMsg struct {
 	Err   error
 }
 
+// RoutinesLoadedMsg mirrors ViewsLoadedMsg for functions and procedures; the
+// names are signatures, so overloads stay apart.
+type RoutinesLoadedMsg struct {
+	DB         string
+	Functions  map[string][]string
+	Procedures map[string][]string
+	Err        error
+}
+
+// RoutineDefinitionLoadedMsg carries a function's or procedure's source. Name
+// echoes the requested ref (schema-qualified signature on schema drivers).
+type RoutineDefinitionLoadedMsg struct {
+	Name       string
+	Definition string
+	Err        error
+}
+
 // ViewDefinitionLoadedMsg carries a view's SQL definition. View echoes the
 // requested name (schema-qualified on schema drivers).
 type ViewDefinitionLoadedMsg struct {

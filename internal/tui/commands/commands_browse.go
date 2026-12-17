@@ -95,6 +95,37 @@ func (c *Commands) LoadViews(driver drivers.Driver, db string) tea.Cmd {
 	})
 }
 
+// LoadRoutines lists a database's functions and procedures, grouped like
+// LoadTables. Empty on a driver without them.
+func (c *Commands) LoadRoutines(driver drivers.Driver, db string) tea.Cmd {
+	return c.scoped(func() tea.Msg {
+		msg := types.RoutinesLoadedMsg{DB: db}
+		if driver == nil || !driver.SupportsProgramming() {
+			return msg
+		}
+		if msg.Functions, msg.Err = driver.GetFunctions(db); msg.Err == nil {
+			msg.Procedures, msg.Err = driver.GetProcedures(db)
+		}
+		return msg
+	})
+}
+
+// LoadRoutineDefinition fetches the source of a function or procedure. name is
+// the ref LoadRoutines listed, schema-qualified on schema drivers.
+func (c *Commands) LoadRoutineDefinition(driver drivers.Driver, db, name string, procedure bool) tea.Cmd {
+	return c.scoped(func() tea.Msg {
+		msg := types.RoutineDefinitionLoadedMsg{Name: name}
+		switch {
+		case driver == nil:
+		case procedure:
+			msg.Definition, msg.Err = driver.GetProcedureDefinition(db, name)
+		default:
+			msg.Definition, msg.Err = driver.GetFunctionDefinition(db, name)
+		}
+		return msg
+	})
+}
+
 // LoadViewDefinition fetches a view's SQL definition. name is schema-qualified
 // ("schema.view") for schema drivers, bare otherwise.
 func (c *Commands) LoadViewDefinition(driver drivers.Driver, db, name string) tea.Cmd {
