@@ -9,9 +9,12 @@ import (
 	"io"
 	"log"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/xo/dburl"
@@ -32,6 +35,115 @@ type MySQL struct {
 	readOnly bool
 	// set once by the first connection the server refused read-only mode on; read by the UI after Connect
 	readOnlyErr atomic.Pointer[error]
+
+	// the editor's own connection: a transaction, SET and temp tables hold across runs, and the statements of
+	// one transaction cannot land on different pool connections
+	mu          sync.Mutex
+	session     *sql.Conn
+	sessionUsed time.Time
+	// read off the statements the session ran: the driver does not expose the server's in-transaction flag.
+	// read by the UI on every render, so they must not wait on mu
+	inTx          atomic.Bool
+	autocommitOff atomic.Bool
+}
+
+const mysqlSessionIdleCheck = 5 * time.Second
+
+func (db *MySQL) sessionConn(ctx context.Context) (*sql.Conn, error) {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+
+	if db.session != nil && time.Since(db.sessionUsed) > mysqlSessionIdleCheck {
+		// its own deadline: a canceled statement must not make a live session look dead
+		pingCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mysqlSessionIdleCheck)
+		err := db.session.PingContext(pingCtx)
+		cancel()
+		if err != nil && db.dropSessionLocked() {
+			return nil, ErrTransactionLost
+		}
+	}
+	if db.session == nil {
+		conn, err := db.Connection.Conn(ctx)
+		if err != nil {
+			return nil, err
+		}
+		db.session = conn
+	}
+	db.sessionUsed = time.Now()
+	return db.session, nil
+}
+
+func (db *MySQL) dropSessionLocked() (lostTransaction bool) {
+	lostTransaction = db.TxStatus() != ""
+	db.inTx.Store(false)
+	db.autocommitOff.Store(false)
+	if db.session != nil {
+		_ = db.session.Close()
+	}
+	db.session = nil
+	return lostTransaction
+}
+
+// a session found dead is reopened; if a transaction went with it the statement is refused, never run in autocommit
+func (db *MySQL) withSession(ctx context.Context, query string, fn func(*sql.Conn) error) error {
+	for attempt := 0; ; attempt++ {
+		conn, err := db.sessionConn(ctx)
+		if err != nil {
+			return err
+		}
+		err = fn(conn)
+		// ErrInvalidConn: the socket died and the statement may have been sent, so it is not retried
+		invalid := errors.Is(err, mysqldriver.ErrInvalidConn)
+		if invalid || errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) {
+			db.mu.Lock()
+			lost := db.dropSessionLocked()
+			db.mu.Unlock()
+			if lost {
+				return ErrTransactionLost
+			}
+			if attempt == 0 && !invalid {
+				continue
+			}
+			return err
+		}
+		if err == nil {
+			db.noteStatement(query)
+		}
+		return err
+	}
+}
+
+var mysqlAutocommitOff = regexp.MustCompile(`AUTOCOMMIT\s*=\s*(0|OFF|FALSE)\b`)
+
+// a wrong guess must lean towards "open": then a lost connection is reported instead of quietly reopened.
+// so nothing here guesses at implicit commits (DDL), which would close a transaction that may still be open
+func (db *MySQL) noteStatement(query string) {
+	q := strings.ToUpper(query)
+	q = sqlBlockComment.ReplaceAllString(sqlLineComment.ReplaceAllString(q, ""), "")
+	words := strings.Fields(strings.TrimRight(strings.TrimSpace(q), ";"))
+	if len(words) == 0 {
+		return
+	}
+	second := ""
+	if len(words) > 1 {
+		second = words[1]
+	}
+	switch {
+	case words[0] == "BEGIN", words[0] == "START" && second == "TRANSACTION":
+		db.inTx.Store(true)
+	case words[0] == "COMMIT", words[0] == "ROLLBACK" && second != "TO":
+		db.inTx.Store(strings.Contains(q, "AND CHAIN"))
+	case words[0] == "SET" && strings.Contains(q, "AUTOCOMMIT"):
+		// off: every statement from here on opens a transaction
+		db.autocommitOff.Store(mysqlAutocommitOff.MatchString(q))
+	}
+}
+
+func (db *MySQL) TxStatus() string {
+	if db.inTx.Load() || db.autocommitOff.Load() {
+		return "open"
+	}
+	return ""
 }
 
 // must be called before Connect
@@ -140,6 +252,9 @@ func (db *MySQL) Close() error {
 	if db.Connection == nil {
 		return nil
 	}
+	db.mu.Lock()
+	db.dropSessionLocked()
+	db.mu.Unlock()
 	return db.Connection.Close()
 }
 
@@ -493,52 +608,60 @@ func (db *MySQL) GetRecords(ctx context.Context, database, table, where, sort st
 	return paginatedResults, totalRecords, queryString, nil
 }
 
-func (db *MySQL) ExecuteQuery(ctx context.Context, query string, limit int) ([][]string, int, error) {
-	rows, err := db.Connection.QueryContext(ctx, query)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-
-	columns, err := rows.Columns()
-	if err != nil {
-		return nil, 0, err
-	}
-
-	records := make([][]string, 0)
-	for rows.Next() {
-		row, err := scanCells(rows, len(columns))
+func (db *MySQL) ExecuteQuery(ctx context.Context, query string, limit int) (results [][]string, total int, err error) {
+	err = db.withSession(ctx, query, func(conn *sql.Conn) error {
+		rows, err := conn.QueryContext(ctx, query)
 		if err != nil {
-			return nil, 0, err
+			return err
+		}
+		defer rows.Close()
+
+		columns, err := rows.Columns()
+		if err != nil {
+			return err
 		}
 
-		records = append(records, row)
-		if limit > 0 && len(records) > limit {
-			break
+		records := make([][]string, 0)
+		for rows.Next() {
+			row, err := scanCells(rows, len(columns))
+			if err != nil {
+				return err
+			}
+
+			records = append(records, row)
+			if limit > 0 && len(records) > limit {
+				break
+			}
 		}
-	}
-	if err := rows.Err(); err != nil {
+		if err := rows.Err(); err != nil {
+			return err
+		}
+
+		// Prepend the columns to the records.
+		results = append([][]string{columns}, records...)
+		total = len(records)
+		return nil
+	})
+	if err != nil {
 		return nil, 0, err
 	}
-
-	// Prepend the columns to the records.
-	results := append([][]string{columns}, records...)
-
-	return results, len(records), nil
+	return results, total, nil
 }
 
 func (db *MySQL) ExecuteDMLStatement(ctx context.Context, query string) (result string, err error) {
-	res, err := db.Connection.ExecContext(ctx, query)
-	if err != nil {
-		return "", err
-	}
-
-	rowsAffected, err := res.RowsAffected()
-	if err != nil {
-		return "", err
-	}
-
-	return fmt.Sprintf("%d rows affected", rowsAffected), nil
+	err = db.withSession(ctx, query, func(conn *sql.Conn) error {
+		res, err := conn.ExecContext(ctx, query)
+		if err != nil {
+			return err
+		}
+		rowsAffected, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		result = fmt.Sprintf("%d rows affected", rowsAffected)
+		return nil
+	})
+	return result, err
 }
 
 func (db *MySQL) GetPrimaryKeyColumnNames(database, table string) (primaryKeyColumnName []string, err error) {

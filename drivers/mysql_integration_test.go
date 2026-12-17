@@ -2,6 +2,7 @@ package drivers
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -79,5 +80,105 @@ func TestMySQLIntegration_ReadOnlyIsEnforcedByServer(t *testing.T) {
 	}
 	if _, err := ro.GetTables("cellar_it"); err != nil {
 		t.Errorf("browsing on a read-only connection: %v", err)
+	}
+}
+
+func mysqlScalar(t *testing.T, my *MySQL, query string) string {
+	t.Helper()
+	rows, _, err := my.ExecuteQuery(context.Background(), query, 0)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%s: rows=%v err=%v", query, rows, err)
+	}
+	return rows[1][0]
+}
+
+// takes the connection database/sql would hand the next caller: the one the last statement just gave back
+func holdNextPoolConn(t *testing.T, my *MySQL) {
+	t.Helper()
+	conn, err := my.Connection.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+}
+
+func TestMySQLIntegration_EditorSessionIsPinned(t *testing.T) {
+	ctx := context.Background()
+	my := mysqlIntegration(t, false)
+	exec := func(query string) {
+		t.Helper()
+		if _, err := my.ExecuteDMLStatement(ctx, query); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	exec("DROP DATABASE IF EXISTS cellar_it")
+	t.Cleanup(func() {
+		_, _ = my.ExecuteDMLStatement(ctx, "ROLLBACK")
+		_, _ = my.ExecuteDMLStatement(ctx, "DROP DATABASE IF EXISTS cellar_it")
+	})
+	exec("CREATE DATABASE cellar_it")
+	exec("CREATE TABLE cellar_it.t (id INT)")
+
+	id := mysqlScalar(t, my, "SELECT CONNECTION_ID()")
+	exec("SET @cellar_x = 7")
+	holdNextPoolConn(t, my)
+	if got := mysqlScalar(t, my, "SELECT CONNECTION_ID()"); got != id {
+		t.Errorf("the editor moved from connection %s to %s", id, got)
+	}
+	if got := mysqlScalar(t, my, "SELECT @cellar_x"); got != "7" {
+		t.Errorf("a session variable did not survive to the next run: %q", got)
+	}
+
+	// a transaction typed over several runs, with the pool busy in between
+	exec("BEGIN")
+	if got := my.TxStatus(); got != "open" {
+		t.Errorf("TxStatus after BEGIN = %q, want open", got)
+	}
+	holdNextPoolConn(t, my)
+	exec("INSERT INTO cellar_it.t VALUES (1)")
+	holdNextPoolConn(t, my)
+	if _, err := my.GetTables("cellar_it"); err != nil {
+		t.Errorf("browsing while the editor holds a transaction: %v", err)
+	}
+	exec("ROLLBACK")
+	if got := my.TxStatus(); got != "" {
+		t.Errorf("TxStatus after ROLLBACK = %q, want idle", got)
+	}
+	if got := mysqlScalar(t, my, "SELECT COUNT(*) FROM cellar_it.t"); got != "0" {
+		t.Errorf("rows after BEGIN, INSERT, ROLLBACK in separate runs = %s, want 0: the insert ran outside the transaction", got)
+	}
+}
+
+func TestMySQLIntegration_LostTransactionIsReported(t *testing.T) {
+	ctx := context.Background()
+	my := mysqlIntegration(t, false)
+	killer := mysqlIntegration(t, false)
+	kill := func() {
+		t.Helper()
+		id := mysqlScalar(t, my, "SELECT CONNECTION_ID()")
+		if _, err := killer.ExecuteDMLStatement(ctx, "KILL "+id); err != nil {
+			t.Fatalf("kill %s: %v", id, err)
+		}
+	}
+
+	// no transaction open: the statement that hits the dead socket fails, the next one runs on a new session
+	kill()
+	_, _, _ = my.ExecuteQuery(ctx, "SELECT 1", 0)
+	if got := mysqlScalar(t, my, "SELECT 1"); got != "1" {
+		t.Errorf("the session did not reopen after a drop: %q", got)
+	}
+
+	if _, err := my.ExecuteDMLStatement(ctx, "START TRANSACTION"); err != nil {
+		t.Fatal(err)
+	}
+	kill()
+	if _, _, err := my.ExecuteQuery(ctx, "SELECT 1", 0); !errors.Is(err, ErrTransactionLost) {
+		t.Errorf("first statement after the transaction's connection died: err = %v, want ErrTransactionLost", err)
+	}
+	if got := my.TxStatus(); got != "" {
+		t.Errorf("TxStatus after the loss = %q, want idle", got)
+	}
+	if got := mysqlScalar(t, my, "SELECT 1"); got != "1" {
+		t.Errorf("the session did not reopen after the reported loss: %q", got)
 	}
 }

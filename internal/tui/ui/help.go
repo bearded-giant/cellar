@@ -107,7 +107,7 @@ func (m Model) helpLines() []string {
 			{"ctrl+shift+y", "yank cursor line only (alt+y in legacy terminals)"},
 			{"ctrl+s / ctrl+shift+s", "save query / save as new name"},
 			{"ctrl+o", "saved + history picker"},
-			{"alt+c / alt+r", "commit / roll back the open transaction (postgres)"},
+			{"alt+c / alt+r", "commit / roll back the open transaction (postgres, mysql)"},
 			{"alt+e / alt+a", "plan of the statement / run it for real timings, rolled back (postgres)"},
 			{"alt+n", "notices the last statement raised (postgres)"},
 			{"ctrl+space", "completion popup (auto-shows at 2+ chars)"},

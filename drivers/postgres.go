@@ -460,10 +460,12 @@ func (db *Postgres) sessionConn(ctx context.Context) (*sql.Conn, error) {
 	defer db.mu.Unlock()
 
 	if db.session != nil && time.Since(db.sessionUsed) > pgSessionIdleCheck {
-		if err := db.session.PingContext(ctx); err != nil {
-			if db.dropSessionLocked() {
-				return nil, ErrTransactionLost
-			}
+		// its own deadline: a canceled statement must not make a live session look dead
+		pingCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pgSessionIdleCheck)
+		err := db.session.PingContext(pingCtx)
+		cancel()
+		if err != nil && db.dropSessionLocked() {
+			return nil, ErrTransactionLost
 		}
 	}
 	if db.session == nil {

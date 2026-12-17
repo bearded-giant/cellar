@@ -874,3 +874,30 @@ func TestNewPostgresConfig_RequiresTLSUnlessToldOtherwise(t *testing.T) {
 		t.Error("PGSSLMODE must still decide when the URL is silent")
 	}
 }
+
+func TestPostgres_CanceledStatementDoesNotDropAnIdleSession(t *testing.T) {
+	db, mock, err := sqlmock.New(sqlmock.MonitorPingsOption(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	pg := &Postgres{Connection: db, CurrentDatabase: DBNamePostgres}
+
+	mock.ExpectQuery("SELECT 1").WillReturnRows(sqlmock.NewRows([]string{"x"}).AddRow(1))
+	if _, _, err := pg.ExecuteQuery(context.Background(), "SELECT 1", 0); err != nil {
+		t.Fatal(err)
+	}
+	session := pg.session
+	// a transaction open on a session idle long enough to be pinged before reuse
+	pg.txStatus.Store('T')
+	pg.sessionUsed = time.Now().Add(-time.Minute)
+	mock.ExpectPing()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	// the mock answers a canceled query with its own error; what matters is that the session survived
+	_, _, err = pg.ExecuteQuery(ctx, "SELECT 2", 0)
+	if errors.Is(err, ErrTransactionLost) || pg.session != session {
+		t.Fatalf("a canceled statement closed a live session and its transaction: err = %v", err)
+	}
+}

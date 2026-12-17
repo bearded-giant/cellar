@@ -1170,3 +1170,33 @@ func TestMySQLReadOnlyConnector_RefusalKeepsTheConnection(t *testing.T) {
 		t.Errorf("a server that accepts: err=%v ReadOnlyErr=%v", err, db.ReadOnlyErr())
 	}
 }
+
+func TestMySQL_NoteStatementTracksTheTransaction(t *testing.T) {
+	steps := []struct {
+		query string
+		want  string
+	}{
+		{"SELECT 1", ""},
+		{"begin", "open"},
+		{"INSERT INTO t VALUES (1)", "open"},
+		{"ROLLBACK TO SAVEPOINT s", "open"},
+		// an implicit commit is not guessed at: staying open is the safe mistake
+		{"CREATE TABLE x (id INT)", "open"},
+		{"commit;", ""},
+		{"/* note */ START TRANSACTION READ ONLY", "open"},
+		{"COMMIT AND CHAIN", "open"},
+		{"rollback", ""},
+		{"SET autocommit = 0", "open"},
+		{"COMMIT", "open"},
+		{"SET @@session.autocommit=ON", ""},
+		{"SET SESSION autocommit = OFF", "open"},
+		{"set autocommit=1", ""},
+	}
+	db := &MySQL{}
+	for _, s := range steps {
+		db.noteStatement(s.query)
+		if got := db.TxStatus(); got != s.want {
+			t.Fatalf("after %q TxStatus = %q, want %q", s.query, got, s.want)
+		}
+	}
+}

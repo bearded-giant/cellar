@@ -104,6 +104,12 @@ Very large tables show an estimated row count (`rows 1-100 of ~48210000`) instea
 
 Neon works with the connection string from its console as is, `channel_binding=require` included. Use the direct host rather than the `-pooler` one: the pooler runs in transaction mode, which drops the session state the editor relies on. If the project has an IP allowlist, go through an allowlisted bastion with the SSH option.
 
+### MySQL and MariaDB
+
+The SQL editor keeps one connection of its own here too. A `BEGIN` in one run and its `ROLLBACK` in a later one talk to the same session, `SET @x`, `USE` and temp tables stick, and browsing never borrows that connection. The status bar shows `TXN` while a transaction is open, and `alt+c` / `alt+r` end it. MySQL doesn't tell the client whether a transaction is open, so cellar reads it off what you ran: `BEGIN` or `START TRANSACTION` opens one, `COMMIT` or `ROLLBACK` closes it, and `SET autocommit = 0` counts as open until you turn it back on. A statement that commits on its own (a `CREATE TABLE`, say) leaves the badge up until your next `COMMIT`; cellar would rather show a transaction that's gone than miss one that's there.
+
+Canceling a running statement with `esc` closes its connection, which is how MySQL clients cancel, and that takes an open transaction with it. If the editor's connection is lost while a transaction was open, the next statement is refused with a message instead of running on a fresh connection, where it would commit on its own.
+
 ## Using it
 
 `enter` on a connection opens the browser: schema tree on the left, results grid on the right. Tables show as `•`, views as `◇`, each in their own group. Pick one to load its first page, then page, scroll, sort, and filter from the grid. Press `i` on anything — a tree node or the open table — and a floating inspector pops up with its columns, indexes, foreign keys, and full DDL (or the view's definition), each a tab, `y` to copy the lot. That inspector is the fastest way to answer "what's actually on this table" without leaving your spot.
@@ -175,7 +181,7 @@ Press `?` or `ctrl+g` anywhere for the full keymap. The essentials:
 | `ctrl+shift+y` | yank the cursor line only (`alt+y` in legacy terminals) |
 | `ctrl+s` / `ctrl+shift+s` | save (names an `untitled` buffer) / save as |
 | `ctrl+o` | saved queries + history picker |
-| `alt+c` / `alt+r` | commit / roll back the open transaction (Postgres) |
+| `alt+c` / `alt+r` | commit / roll back the open transaction (Postgres, MySQL) |
 | `alt+e` / `alt+a` | query plan of the statement under the cursor / run it for real timings, rolled back (Postgres) |
 | `alt+n` | notices the last statement raised (Postgres) |
 

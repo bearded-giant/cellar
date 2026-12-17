@@ -49,7 +49,7 @@ Standard Elm architecture (Bubble Tea). Three layers, each its own concern:
 `drivers/postgres.go` runs on pgx through its `database/sql` adapter.
 
 - One parsed `pgx.ConnConfig` (`db.cfg`) feeds every pool. Other databases get `configFor(db)`, a copy with only the database name changed, cached in `db.pools`. Never build a DSN by hand: a hand-built one drops the URL's TLS settings and params.
-- The SQL editor runs on one pinned `*sql.Conn` (`withSession`), so transactions and `SET` hold across runs. Browse and metadata use the pool. A session found dead is reopened once; if a transaction died with it the statement is refused with `ErrTransactionLost`, never retried in autocommit.
+- The SQL editor runs on one pinned `*sql.Conn` (`withSession`), so transactions and `SET` hold across runs. Browse and metadata use the pool. A session found dead is reopened once; if a transaction died with it the statement is refused with `ErrTransactionLost`, never retried in autocommit. The idle ping runs on its own deadline, not the statement's context: a canceled statement must not make a live session look dead.
 - The pinned session assumes a direct connection. A transaction-mode pooler (PgBouncer, Neon `-pooler` host) swaps backends between statements: `SET` and temp tables drop outside a transaction, and `TestPostgresIntegration_SessionReopensAfterDrop` fails there. Point `CELLAR_PG_URL` at the direct host.
 - `alt+c` / `alt+r` and `:commit` / `:rollback` go through `Commands.EndTransaction`, which sends only those two fixed statements on the session and leaves the results pane alone. A `COMMIT` on a failed transaction is reported as the rollback it is.
 - `alt+e` / `alt+a` and `:explain [analyze]` go through `Commands.Explain` to the driver's `Explain` (the `Explainer` capability). It wraps the `EXPLAIN` in `BEGIN` ... `ROLLBACK`, or in a savepoint when the session already has a transaction open, and the undo runs on a context that `esc` cannot cancel. Never send `EXPLAIN ANALYZE` outside that wrap. The plan comes back as a `QueryExecutedMsg` with `Plan` set and opens in the cell viewer (`CellViewPlan`).
@@ -63,6 +63,16 @@ Standard Elm architecture (Bubble Tea). Three layers, each its own concern:
 - Grid cells use the `NULL&` / `EMPTY&` sentinels in both browse and editor results (`drivers/scan.go`); `displayCell` maps them for display, `gridCell` also strips control characters.
 
 Message types are defined in `internal/tui/types/messages.go`. Data flow for anything async: keypress → `handleKeyPress` returns a `tea.Cmd` from `Commands` → command runs off the UI goroutine → emits a `types.*Msg` → `Update` routes it to a `handle*Msg` that mutates the model.
+
+### MySQL driver
+
+`drivers/mysql.go` runs on go-sql-driver through `database/sql`.
+
+- The SQL editor runs on one pinned `*sql.Conn` (`withSession`), as on Postgres; browse and metadata use the pool. Before this, the statements of one typed transaction could land on different pool connections.
+- The driver does not expose the server's in-transaction flag, so `noteStatement` reads it off the statements the session ran (`TxStatus`, the `TXN` badge, `alt+c` / `alt+r`). It must only ever err towards "open": never add a guess that closes a transaction (implicit commit on DDL), since a transaction believed closed is reopened silently after a lost connection and the next statement autocommits.
+- A dead session is reopened and the statement retried only on `driver.ErrBadConn` (never sent). `mysql.ErrInvalidConn` means it may have been sent: the session is dropped and the error returned. With a transaction open either way returns `ErrTransactionLost`.
+- Canceling a statement closes its connection (go-sql-driver has no server-side cancel), so `esc` costs the session and any open transaction.
+- Read-only connections go through `mysqlReadOnlyConnector` (see "Read-only safety").
 
 ### Tab mirror invariant (easy to break)
 
