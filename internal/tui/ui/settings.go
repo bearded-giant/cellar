@@ -97,10 +97,7 @@ func (m Model) handleSettingsScreen(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // config file, and live-applies side effects where they're cheap. Shared by
 // the settings screen and the `:set` palette command.
 func applySetting(cmds *commands.Commands, key, value string) (string, error) {
-	if cmds.AppConfig() == nil {
-		return "", fmt.Errorf("no config loaded")
-	}
-	name, err := config.ApplyAppSetting(cmds.AppConfig(), key, value)
+	name, err := cmds.ApplySetting(key, value)
 	if err != nil {
 		return "", err
 	}

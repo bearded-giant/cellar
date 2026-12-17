@@ -1,6 +1,8 @@
 package commands
 
 import (
+	"errors"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -17,6 +19,8 @@ import (
 // and saver back the persistence layer; DriverFor is the injectable provider
 // picker so connect-flow tests can substitute a stub driver.
 type Commands struct {
+	// settings and :import write the config while commands on other goroutines read it
+	cfgMu     sync.Mutex
 	cfg       *config.Config
 	DriverFor func(provider string) drivers.Driver
 
@@ -44,14 +48,28 @@ func (c *Commands) scoped(run func() tea.Msg) tea.Cmd {
 // AppConfig exposes the live in-memory app settings (nil when no config was
 // loaded) so the settings screen edits the same values queries read.
 func (c *Commands) AppConfig() *models.AppConfig {
+	c.cfgMu.Lock()
+	defer c.cfgMu.Unlock()
 	if c.cfg == nil {
 		return nil
 	}
 	return c.cfg.AppConfig
 }
 
+// ApplySetting changes one app setting in memory; the caller persists it.
+func (c *Commands) ApplySetting(key, value string) (string, error) {
+	c.cfgMu.Lock()
+	defer c.cfgMu.Unlock()
+	if c.cfg == nil || c.cfg.AppConfig == nil {
+		return "", errors.New("no config loaded")
+	}
+	return config.ApplyAppSetting(c.cfg.AppConfig, key, value)
+}
+
 // ConfigPath is the global config file backing this session ("" in tests).
 func (c *Commands) ConfigPath() string {
+	c.cfgMu.Lock()
+	defer c.cfgMu.Unlock()
 	if c.cfg == nil {
 		return ""
 	}
@@ -62,10 +80,12 @@ func (c *Commands) ConfigPath() string {
 // live BackupDir setting; out overrides the destination when non-empty.
 func (c *Commands) ExportBackup(out string) tea.Cmd {
 	return func() tea.Msg {
+		c.cfgMu.Lock()
 		dir := ""
-		if ac := c.AppConfig(); ac != nil {
-			dir = backup.ExpandHome(ac.BackupDir)
+		if c.cfg != nil && c.cfg.AppConfig != nil {
+			dir = backup.ExpandHome(c.cfg.AppConfig.BackupDir)
 		}
+		c.cfgMu.Unlock()
 		path, err := backup.Export(backup.ExpandHome(out), dir)
 		return types.BackupDoneMsg{Path: path, Err: err}
 	}
@@ -83,13 +103,16 @@ func (c *Commands) ImportBackup(path string) tea.Cmd {
 // and emits the fresh connection list.
 func (c *Commands) ReloadConfig() tea.Cmd {
 	return func() tea.Msg {
-		if c.cfg == nil || c.cfg.ConfigFile == "" {
+		path := c.ConfigPath()
+		if path == "" {
 			return types.ConnectionsLoadedMsg{}
 		}
-		fresh, err := config.LoadConfig(c.cfg.ConfigFile)
+		fresh, err := config.LoadConfig(path)
 		if err != nil {
 			return types.ConnectionsLoadedMsg{Err: err}
 		}
+		c.cfgMu.Lock()
+		defer c.cfgMu.Unlock()
 		*c.cfg = *fresh
 		return types.ConnectionsLoadedMsg{Connections: c.cfg.Connections}
 	}
@@ -121,6 +144,8 @@ const defaultQueryRowLimit = 5000
 
 // queryRowLimit resolves the editor fetch cap: 0/unset = default, -1 = unlimited.
 func (c *Commands) queryRowLimit() int {
+	c.cfgMu.Lock()
+	defer c.cfgMu.Unlock()
 	if c.cfg == nil || c.cfg.AppConfig == nil || c.cfg.AppConfig.QueryRowLimit == 0 {
 		return defaultQueryRowLimit
 	}
@@ -131,6 +156,8 @@ func (c *Commands) queryRowLimit() int {
 }
 
 func (c *Commands) statementTimeout() time.Duration {
+	c.cfgMu.Lock()
+	defer c.cfgMu.Unlock()
 	if c.cfg == nil || c.cfg.AppConfig == nil || c.cfg.AppConfig.StatementTimeout <= 0 {
 		return 0
 	}
@@ -146,6 +173,8 @@ func capQueryRows(rows [][]string, total, limit int) ([][]string, int, bool) {
 }
 
 func (c *Commands) saveConnections(conns []models.Connection) error {
+	c.cfgMu.Lock()
+	defer c.cfgMu.Unlock()
 	if c.cfg == nil {
 		return nil
 	}

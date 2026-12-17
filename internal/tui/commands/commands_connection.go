@@ -137,6 +137,8 @@ func defaultDBPort(provider string) string {
 
 func (c *Commands) LoadConnections() tea.Cmd {
 	return func() tea.Msg {
+		c.cfgMu.Lock()
+		defer c.cfgMu.Unlock()
 		if c.cfg == nil {
 			return types.ConnectionsLoadedMsg{}
 		}
