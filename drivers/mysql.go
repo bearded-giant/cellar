@@ -3,6 +3,7 @@ package drivers
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/xo/dburl"
@@ -26,6 +28,74 @@ func init() {
 type MySQL struct {
 	Connection *sql.DB
 	Provider   string
+
+	readOnly bool
+	// set once by the first connection the server refused read-only mode on; read by the UI after Connect
+	readOnlyErr atomic.Pointer[error]
+}
+
+// must be called before Connect
+func (db *MySQL) SetReadOnly(readOnly bool) {
+	db.readOnly = readOnly
+}
+
+// why the server is not enforcing read-only, nil when it is or was not asked to
+func (db *MySQL) ReadOnlyErr() error {
+	if err := db.readOnlyErr.Load(); err != nil {
+		return *err
+	}
+	return nil
+}
+
+// every connection of a read-only pool starts its transactions read only, so the server refuses a write the
+// statement scan cannot see (a function that inserts)
+type mysqlReadOnlyConnector struct {
+	driver.Connector
+	db *MySQL
+}
+
+func (c mysqlReadOnlyConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	execer, ok := conn.(driver.ExecerContext)
+	if !ok {
+		return conn, nil
+	}
+	if _, err := execer.ExecContext(ctx, "SET SESSION TRANSACTION READ ONLY", nil); err != nil {
+		// a proxy that does not know the statement answers with an error and the connection lives on:
+		// keep it, the scan still guards. anything else is a broken connection
+		var refused *mysqldriver.MySQLError
+		if !errors.As(err, &refused) {
+			_ = conn.Close()
+			return nil, err
+		}
+		c.db.readOnlyErr.CompareAndSwap(nil, &err)
+	}
+	return conn, nil
+}
+
+func (db *MySQL) open(urlstr string) (*sql.DB, error) {
+	if !db.readOnly {
+		return dburl.Open(urlstr)
+	}
+	u, err := dburl.Parse(urlstr)
+	if err != nil {
+		return nil, err
+	}
+	if u.Driver != "mysql" {
+		return dburl.Open(urlstr)
+	}
+	cfg, err := mysqldriver.ParseDSN(u.DSN)
+	if err != nil {
+		return nil, err
+	}
+	connector, err := mysqldriver.NewConnector(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return sql.OpenDB(mysqlReadOnlyConnector{Connector: connector, db: db}), nil
 }
 
 func (db *MySQL) TestConnection(urlstr string) (err error) {
@@ -52,7 +122,7 @@ func withDefaultParam(urlstr, key, value string) string {
 func (db *MySQL) Connect(urlstr string) (err error) {
 	db.SetProvider(DriverMySQL)
 
-	conn, err := dburl.Open(withDefaultParam(urlstr, "timeout", mysqlDialTimeout))
+	conn, err := db.open(withDefaultParam(urlstr, "timeout", mysqlDialTimeout))
 	if err != nil {
 		return err
 	}

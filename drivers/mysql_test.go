@@ -2,15 +2,17 @@ package drivers
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
-	_ "github.com/go-sql-driver/mysql"
+	mysqldriver "github.com/go-sql-driver/mysql"
 )
 
 const (
@@ -1116,5 +1118,55 @@ func TestMySQL_ConnectTimesOut(t *testing.T) {
 	}
 	if db.Connection != nil {
 		t.Error("a failed connect must not leave a pool behind")
+	}
+}
+
+type fakeMySQLConn struct {
+	driver.Conn
+	execErr error
+	closed  bool
+}
+
+func (c *fakeMySQLConn) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
+	return driver.ResultNoRows, c.execErr
+}
+
+func (c *fakeMySQLConn) Close() error {
+	c.closed = true
+	return nil
+}
+
+type fakeMySQLConnector struct {
+	driver.Connector
+	conn *fakeMySQLConn
+}
+
+func (c fakeMySQLConnector) Connect(context.Context) (driver.Conn, error) { return c.conn, nil }
+
+func TestMySQLReadOnlyConnector_RefusalKeepsTheConnection(t *testing.T) {
+	refusal := &mysqldriver.MySQLError{Number: 1193, Message: "Unknown system variable"}
+	db := &MySQL{}
+	conn := &fakeMySQLConn{execErr: refusal}
+	got, err := mysqlReadOnlyConnector{Connector: fakeMySQLConnector{conn: conn}, db: db}.Connect(context.Background())
+	if err != nil || got != driver.Conn(conn) || conn.closed {
+		t.Fatalf("a server that refuses the setting: conn=%v err=%v closed=%v, want the connection kept", got, err, conn.closed)
+	}
+	if !errors.Is(db.ReadOnlyErr(), refusal) {
+		t.Errorf("ReadOnlyErr = %v, want the server's refusal", db.ReadOnlyErr())
+	}
+
+	db = &MySQL{}
+	conn = &fakeMySQLConn{execErr: io.ErrUnexpectedEOF}
+	if _, err := (mysqlReadOnlyConnector{Connector: fakeMySQLConnector{conn: conn}, db: db}).Connect(context.Background()); err == nil || !conn.closed {
+		t.Errorf("a connection that broke while setting read-only: err=%v closed=%v, want it closed and reported", err, conn.closed)
+	}
+	if db.ReadOnlyErr() != nil {
+		t.Errorf("a broken connection is not a refusal: ReadOnlyErr = %v", db.ReadOnlyErr())
+	}
+
+	db = &MySQL{}
+	conn = &fakeMySQLConn{}
+	if _, err := (mysqlReadOnlyConnector{Connector: fakeMySQLConnector{conn: conn}, db: db}).Connect(context.Background()); err != nil || db.ReadOnlyErr() != nil {
+		t.Errorf("a server that accepts: err=%v ReadOnlyErr=%v", err, db.ReadOnlyErr())
 	}
 }

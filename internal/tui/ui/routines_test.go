@@ -123,3 +123,24 @@ func TestRoutineNode_OpensItsDefinition(t *testing.T) {
 		}
 	}
 }
+
+type refusedReadOnlyDriver struct {
+	drivers.Driver
+	err error
+}
+
+func (d refusedReadOnlyDriver) ReadOnlyErr() error { return d.err }
+
+func TestConnected_SaysWhenTheServerRefusedReadOnly(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{{errors.New("unknown system variable"), true}, {nil, false}} {
+		m := browseModel()
+		res, _ := m.Update(types.ConnectedMsg{Driver: refusedReadOnlyDriver{Driver: &drivers.SQLite{}, err: c.err}})
+		got := res.(Model).StatusMsg
+		if strings.Contains(got, "statement check only") != c.want {
+			t.Errorf("ReadOnlyErr=%v: status = %q", c.err, got)
+		}
+	}
+}

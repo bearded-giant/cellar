@@ -40,7 +40,7 @@ sqlite:///absolute/path/to/file.db
 
 For SQLite, a bare filesystem path works too — the URL form just saves you setting the provider by hand.
 
-Connections are saved to `~/.config/cellar/config.toml`. Mark a connection read-only in the form and cellar refuses every write for it — any non-SELECT query gets blocked before it reaches the wire. On Postgres the server enforces it too: every connection cellar opens defaults to read-only transactions, so a write hiding inside a function call still fails. Treat both as a seatbelt against accidents; if you need a hard guarantee, connect with a role that only has read grants.
+Connections are saved to `~/.config/cellar/config.toml`. Mark a connection read-only in the form and cellar refuses every write for it — any non-SELECT query gets blocked before it reaches the wire. The server enforces it too: every connection cellar opens defaults to read-only transactions (Postgres, MySQL and MariaDB), so a write hiding inside a function call still fails. If a MySQL proxy in between refuses that setting, cellar still connects and tells you in the status line that only its own statement check is in force. Treat both as a seatbelt against accidents; if you need a hard guarantee, connect with a role that only has read grants.
 
 A connect that goes nowhere gives up after 10 seconds instead of hanging (set `connect_timeout` in a Postgres URL or `timeout` in a MySQL one to change that), and `esc` cancels one in progress.
 

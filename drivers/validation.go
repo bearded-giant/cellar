@@ -14,7 +14,7 @@ var readOnlyBlockedKeywords = []string{
 	"CREATE", "INTO",
 	"SETVAL", "NEXTVAL",
 	// would lift the server-side read-only default the driver sets
-	"READ WRITE", "DEFAULT_TRANSACTION_READ_ONLY", "TRANSACTION_READ_ONLY", "SET_CONFIG",
+	"READ WRITE", "DEFAULT_TRANSACTION_READ_ONLY", "TRANSACTION_READ_ONLY", "TX_READ_ONLY", "SET_CONFIG",
 }
 
 // verb-only: as bare words these are ordinary column names (load, lock, copy) or functions (replace)

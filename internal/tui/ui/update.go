@@ -345,6 +345,10 @@ func (m Model) handleConnectedMsg(msg types.ConnectedMsg) (tea.Model, tea.Cmd) {
 	m.Screen = types.ScreenBrowse
 	m.Focus = types.FocusTree
 	m.StatusMsg = "Connected — " + msg.Connection.Name
+	// a read-only connection the server would not hold to it: say so, the statement check is all there is
+	if ro, ok := msg.Driver.(interface{ ReadOnlyErr() error }); ok && ro.ReadOnlyErr() != nil {
+		m.StatusMsg += " — server refused read-only mode, statement check only"
+	}
 	return m, tea.Batch(
 		closePrev,
 		m.Cmds.LoadDatabases(msg.Driver),
